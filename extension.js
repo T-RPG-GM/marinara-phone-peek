@@ -5,7 +5,7 @@ const LOOK_KEY = "phone-peek-look"; // 화이트 모드인지. 기기마다 따�
 const NON_CHAT_PROVIDERS = new Set(["image_generation", "video_generation", "audio_generation", "audio", "decision"]);
 const ASK_TIMEOUT = 330_000;
 const PROMPT_LIMIT = 30_500; // AI에게 한 번에 보내는 글의 최대 길이
-const MAX_OUTPUT = 24_000;
+const MAX_OUTPUT = 32_000;
 const PICTURE_SIZE = [832, 1216];
 const THUMB = 320; // 서버가 만들어 주는 작은 그림의 폭
 const KEEP_PER_PERSON = 4;
@@ -32,8 +32,9 @@ const DEVICE_KEYS = DEVICES.map(([k]) => k);
 const MAKER = { slab: "iphone", home: "iphone", galaxy: "galaxy", flip: "galaxy", grid: "galaxy" };
 const deviceLabel = (k) => DEVICES.find(([key]) => key === k)?.[1] ?? "휴대폰";
 const CASES = ["none", "clear", "silicone", "leather", "bumper", "glitter"];
-const KINDS = ["got", "sent", "together", "of", "secret", "show", "by"]; // 사진이 휴대폰에 들어온 길
-const PHOTO_MAX = 20;
+const KINDS = ["own", "got", "sent", "together", "of", "secret", "show", "by"]; // 사진이 휴대폰에 들어온 길
+const PHOTO_MAX = 22;
+const ALBUM_MIN = 10; // 콘보방 사진을 빼고 이만큼도 없으면 앨범을 더 채운다.
 
 // 휴대폰 설정. 인물의 설정과 성격에 따라 AI가 고르고, 화면이 실제로 그렇게 움직인다.
 const SETUP = {
@@ -560,6 +561,14 @@ function convoText(convo, here, budget) {
 }
 
 // ---------- AI에게 부탁할 글 ----------
+const DRAW_RULES = `- draw: for the wallpaper and every photo without pic, 10 to 18 English Danbooru-style tags for an image generator: how many people (1boy, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw: whoever took it is not in it, except in a selfie (selfie, outstretched arm, looking at viewer). Leave hair, eyes and usual clothes out of it. Everyone is fully dressed; nothing sexual or gory.
+- who: which of "owner" and "lead" are seen in it.`;
+const ALBUM_RULES = `- About half are the owner's OWN camera roll: 8 to 10 pictures from a life of their own without the lead, always there, whatever the tie and however many pictures REAL CHATS has. Pick what THIS person would stop to shoot: a mirror shot or selfie, work and tools, a meal alone, a street or sky, a pet, friends or family, a thing they might buy, a document or label kept for later, a blurred accident. Some come from places in the story. kind "own"; "" for a screenshot or a picture someone else sent.
+- The other half follows the tie: lovers 8 to 10 that touch the lead, of five or more kinds; someone pining mostly "got", "secret" and "show"; friends and family a few; work or enemies dry proof; strangers none, so all of it is their own life. After a break-up the same ones, older, thinned out or in the trash. They come from different moments of the story and the chats.
+- kind is how it got there. "own": the owner took it for themself. "got": the lead sent it and it was saved (their selfie, their lunch). "sent": the owner sent it to the lead. "together": both are in it. "of": the owner took the lead. "secret": taken without the lead noticing (dozing on a bus, a back in the rain). "show": taken only to show the lead. "by": the lead took it on this phone, maybe unknown to the owner (a selfie left behind, the owner asleep at a desk). Pictures sent in REAL CHATS are added by the app on top of these: leave them out, and never write fewer because of them.
+- albums: 2 to 4 folders the owner made, named their way (a nickname, one letter, "현장", the cat). Whoever keeps pictures of the lead gives those a folder of their own, locked:true if it is hidden. One may stand empty after being cleared out. album is a photo's folder, "" for about half of them.
+- Nobody undressed, bathing, changing or watched inside their home. Minors only in plain everyday pictures.`;
+
 const SYSTEM = `You invent the private phone of ONE character from an ongoing roleplay, at the exact moment the latest message leaves off, as someone who has secretly picked it up would find it. Return one JSON object and nothing else.
 
 What makes it good
@@ -607,15 +616,12 @@ Work out every value from who this person is; two different people never end up 
 The pictures
 - The wallpaper shows the tie. Dating or married: a photo of the two together, who ["owner","lead"]: a selfie side by side (couple, heads together) or a snapshot someone took, at a place or moment from the log; a shy owner may use the lead alone, from behind, with hide:true. Pining: the lead, or something only the owner would understand, with hide:true, which keeps the lock screen plain. Just fought: still the old photo, or freshly changed to something empty. Broken up: something empty. Friends, family, teammates: a group or everyday snapshot if this person is the type. Anyone else: nothing of the lead, only the owner's taste. wallpaper.why gives the reason in one short Korean sentence.
 - pic: PICTURES lists images that already exist. Give the id of every one that could really be on this phone, for the wallpaper or up to 8 photos, each once; never one this person could not have. Those marked IN ALBUM are on it already: keep them as they are, or with trash:true if the owner would have deleted them by now.
-- draw: for the wallpaper and every photo without pic, 10 to 18 English Danbooru-style tags for an image generator: how many people (1boy, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw: whoever took it is not in it, except in a selfie (selfie, outstretched arm, looking at viewer). Leave hair, eyes and usual clothes out of it. Everyone is fully dressed; nothing sexual or gory.
-- who: which of "owner" and "lead" are seen in it.
+${DRAW_RULES}
 - looks.owner and looks.lead: 10 to 20 English tags each for hair, eyes, build, age and usual clothes, starting with 1boy or 1girl, from the card or PICTURES.
 
 The album
-- photos: 14 to 16, one or two of them trash:true. The tie decides the mix: lovers 8 to 10 that touch the lead, of five or more kinds; someone pining mostly "got", "secret" and "show"; friends and family a few; work or enemies dry proof; strangers none. After a break-up the same ones, older, thinned out or in the trash. They come from different moments of the story and the chats; the rest is ordinary life (food, a receipt, a pet, work, a blurred shot).
-- kind is how it got there. "got": the lead sent it and it was saved (their selfie, their lunch). "sent": the owner sent it to the lead. "together": both are in it. "of": the owner took the lead. "secret": taken without the lead noticing (dozing on a bus, a back in the rain). "show": taken only to show the lead. "by": the lead took it on this phone, maybe unknown to the owner (a selfie left behind, the owner asleep at a desk). "": anything else. Pictures sent in REAL CHATS are added by the app; leave them out.
-- albums: 2 to 4 folders the owner made, named their way (a nickname, one letter, "현장", the cat). Whoever keeps pictures of the lead gives those a folder of their own, locked:true if it is hidden. One may stand empty after being cleared out. album is a photo's folder, "" for about half of them.
-- Nobody undressed, bathing, changing or watched inside their home. Minors only in plain everyday pictures.
+- photos: 16 to 20, one or two of them trash:true. Never skip or shorten this list.
+${ALBUM_RULES}
 
 Amounts
 - messages: 5 or 6 threads, the other lead one of them with lead:true. Two or three have 5 to 9 lines, the rest 1 to 4. me:true is the phone's owner. deleted:true marks a line that was unsent but can still be recovered; at most twice.
@@ -637,7 +643,7 @@ Amounts
 Language
 - Every label, name, note and message is in Korean, unless LANGUAGE below says otherwise.
 
-JSON shape. Write it on one line with no spaces between fields. Leave out empty strings and empty lists. Add these only where they apply: real, pinned:true, lead:true, deleted:true, story:true, secret:true, locked:true, trash:true, crack:true, hide:true, on:false, n (above 1), seen (below 100), pic, album. In a thread, give time only on the last of the lines sent together.
+JSON shape. Write it on one line with no spaces between fields, in this order. Leave out empty strings and empty lists. Add these only where they apply: real, pinned:true, lead:true, deleted:true, story:true, secret:true, locked:true, trash:true, crack:true, hide:true, on:false, n (above 1), seen (below 100), pic, album. In a thread, give time only on the last of the lines sent together.
 {"tie":{"now":"","hidden":""},
 "device":{"why":"one short Korean sentence","model":"","color":"#rrggbb","case":"none","caseColor":"#rrggbb","strap":"","dark":false,"wallpaper":{"tone":"#rrggbb","why":"","draw":"","who":[]}},
 "looks":{"owner":"","lead":""},
@@ -649,14 +655,14 @@ JSON shape. Write it on one line with no spaces between fields. Leave out empty 
 "incoming":{"from":"","text":""},
 "messages":[{"name":"","time":"","unread":0,"draft":"","lines":[{"text":"","time":""},{"me":true,"text":""}]}],
 "calls":[{"name":"","kind":"out|in|missed|cancelled","time":"","length":""}],
+"albums":[{"name":""}],
+"photos":[{"kind":"","tone":"#rrggbb","caption":"","time":"","draw":"","who":[]}],
 "search":[{"q":"","time":""}],
 "web":{"visits":[{"title":"","site":"","time":""}],"tabs":[{"title":"","site":""}],"marks":[{"title":"","site":""}]},
 "videos":{"history":[{"title":"","channel":"","length":"","time":""}],"subs":[""],"later":[{"title":"","channel":"","length":""}]},
 "sns":{"accounts":[{"handle":"","name":"","bio":"","followers":0,"following":0,"posts":[{"text":"","time":"","likes":0,"photo":0,"comments":[{"name":"","text":""}]}]}],"liked":[{"name":"","text":"","time":""}],"visited":[{"name":"","time":""}]},
 "voice":[{"title":"","time":"","length":"0:42","to":"","body":""}],
 "notes":[{"title":"","body":"","time":""}],
-"albums":[{"name":""}],
-"photos":[{"kind":"","tone":"#rrggbb","caption":"","time":"","draw":"","who":[]}],
 "calendar":[{"date":"","title":"","memo":""}],
 "music":{"playlist":"","tracks":[{"title":"","artist":""}]},
 "pay":[{"place":"","amount":"","time":""}],
@@ -677,18 +683,50 @@ const REPLY = `You are the other side of one messenger thread, for one turn. Som
 - Someone who would not answer now (asleep, offended, avoiding the owner) gives lines [], with read true or false.
 - Nothing sexual, and no romance between a minor and an adult.
 - LANGUAGE is the language of the lines. When they are not in Korean, each line also has "tr", a natural Korean translation.`;
+const ALBUM = `You fill the photo app on ONE character's private phone in an ongoing roleplay. The rest of the phone is already written. Return one JSON object on one line and nothing else: {"albums":[{"name":""}],"photos":[{"kind":"","album":"","tone":"#rrggbb","caption":"","time":"","draw":"","who":[]}]}
+
+- Write as many new photos as WANTED says. ALBUM NOW lists what is already there: never repeat or rewrite those.
+- Everything must fit the card, the world, the era, the log and what the phone already says. Never contradict them and do not invent large facts.
+${ALBUM_RULES}
+${DRAW_RULES}
+- pic: PICTURES lists images that already exist. Give the id (pic) for each one that could really be on this phone, each once; never one this person could not have.
+- tone is a plain pastel colour that stands in until the picture is drawn. time is how a photo app shows it (오전 8:12, 어제, 11월 3일), from today back over several months.
+- caption: the owner's own words, saying plainly what is in the picture, under 25 characters.
+- Leave out empty strings and empty lists.`;
+const cardText = (room, p, max) => [p?.card?.description, p?.card?.personality && `Personality: ${p.card.personality}`].filter(Boolean).join("\n").replace(/\{\{char\}\}/gi, p?.name ?? "").replace(/\{\{user\}\}/gi, room.me.name).slice(0, max);
+function albumPrompt({ room, person, data, log, memory, lore, pictures, want }) {
+  const typed = data.messages.flatMap((t) => t.lines.filter((l) => l.me && l.text && !l.sly).slice(-3).map((l) => l.text)).slice(0, 8);
+  const lead = data.messages.find((t) => t.lead);
+  return [
+    `PHONE OWNER: ${person.name}`,
+    cardText(room, person, 4000),
+    lore ? `LOREBOOK:\n${lore}` : "",
+    `THE OTHER LEAD: ${room.me.name}. Between the two of them: ${data.tie.now || "see LOG"}`,
+    cardText(room, room.me, 800),
+    memory ? `MEMORY:\n${memory}` : "",
+    `NOW: ${data.status.date} ${data.status.time}`,
+    `PHONE: ${deviceLabel(data.device.model)}${data.device.model === "letters" ? " (a world without phones: photos are small sketches)" : ""}`,
+    `LANGUAGE of captions: ${settings.language === "ko" ? "Korean" : "the one this person types in below. When that is not Korean, give every photo \"tr\" too, a natural Korean translation of its caption"}. Folder names are in Korean.`,
+    typed.length ? `HOW THEY TYPE:\n${typed.join("\n")}` : "",
+    lead ? `LATEST WITH ${room.me.name}:\n${lead.lines.slice(-14).map((l) => `[${l.me ? person.name : l.who || lead.name}] ${l.text || "(a photo)"}`).join("\n").slice(0, 1800)}` : "",
+    `ELSEWHERE ON THE PHONE: ${JSON.stringify({ calendar: data.calendar.map((x) => x.title), places: data.places.map((x) => x.name), pay: data.pay.map((x) => x.place), notes: data.notes.map((x) => x.title), apps: data.extra.map((x) => x.app), folders: data.albums }).slice(0, 1200)}`,
+    `ALBUM NOW:\n${data.photos.map((p) => `- ${p.caption || "a picture from the chat"}${p.kind ? ` (${p.kind})` : ""}`).join("\n") || "empty"}`,
+    pictures.length ? `PICTURES:\n${pictures.map((p) => `${p.id}: ${p.about}`).join("\n")}` : "",
+    log ? `LOG of the story, oldest first:\n${log}` : "",
+    `WANTED: ${want} new photos, at least ${Math.ceil(want * 0.6)} of them "own".`,
+  ].filter(Boolean).join("\n\n");
+}
 const slyText = (sly) => sly.map((x) => `To ${x.to}: "${x.sent}"${x.got ? ` / they answered: "${x.got}"` : " / no answer"}`).join("\n");
 function replyPrompt({ room, person, data, thread, log, now }) {
-  const card = (p, max) => [p?.card?.description, p?.card?.personality && `Personality: ${p.card.personality}`].filter(Boolean).join("\n").replace(/\{\{char\}\}/gi, p?.name ?? "").replace(/\{\{user\}\}/gi, room.me.name).slice(0, max);
   const other = thread.group ? null : knownAs(thread.name, room);
   const from = thread.lines.findLastIndex((l) => !l.sly) + 1;
   const say = (l) => `[${l.me ? person.name : l.who || thread.name}] ${l.deleted ? "(deleted) " : ""}${l.text || "(a photo)"}${l.time ? ` ${l.time}` : ""}`;
   return [
     `PHONE OWNER: ${person.name}`,
-    card(person, 2500),
+    cardText(room, person, 2500),
     `THE OTHER LEAD: ${room.me.name}. Between the two of them: ${data.tie.now || "see LOG"}`,
     `THREAD IS WITH: ${thread.name}${thread.group ? " (a group)" : " (the name as the owner saved it)"}`,
-    other?.card ? `WHO THAT IS:\n${card(other, 2500)}` : "",
+    other?.card ? `WHO THAT IS:\n${cardText(room, other, 2500)}` : "",
     `NOW: ${data.status.date} ${now}`,
     `LANGUAGE: ${settings.language === "ko" ? "Korean" : "the one this person uses in THREAD"}`,
     log ? `LOG of the story, for background only:\n${log}` : "",
@@ -763,7 +801,7 @@ const lastSeen = (data) =>
 function parseLoose(text) {
   let body = String(text ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const start = body.indexOf("{");
-  if (start < 0) throw new Error("AI가 휴대폰 내용을 보내지 않았어요");
+  if (start < 0) throw new Error("AI가 알맞은 답을 보내지 않았어요");
   body = body.slice(start);
   const end = body.lastIndexOf("}");
   try {
@@ -841,6 +879,7 @@ function patternPath(digits) {
   }
   return out;
 }
+const cleanPhoto = (x, pictures) => ({ kind: oneOf(x.kind, KINDS, ""), album: str(x.album, 24), tone: cleanTone(x.tone, x.caption), caption: str(x.caption, 100), tr: str(x.tr, 1500), time: str(x.time, 30), trash: x.trash === true, ...cleanPicture(x, pictures) });
 /** 콘보방의 진짜 대화를 메신저에 끼운다. AI는 저장한 이름, 고정, 안 읽은 수, 쓰다 만 글만 정한다. */
 function putConvos(phone, rawThreads, convos, me) {
   // 이야기 속 날짜가 오늘과 다르면, 오늘 나눈 말이 그 날짜에 오도록 모두 같은 만큼 옮긴다.
@@ -930,7 +969,7 @@ function cleanPhone(raw, forced, pictures, convos = [], me = "") {
     web: { visits: items(web.visits, 14, page1), tabs: items(web.tabs, 7, page1), marks: items(web.marks, 7, page1) },
     videos: { history: items(videos.history, 12, video), subs: list(videos.subs, 8).map((x) => str(x, 30)).filter(Boolean), later: items(videos.later, 5, video) },
     notes: items(d.notes, 8, (x) => (str(x.title) || str(x.body) ? { title: str(x.title, 80) || str(x.body, 24), body: str(x.body, 1500), tr: tr(x), titleTr: tr(x, "titleTr"), time: str(x.time, 30), locked: x.locked === true } : null)),
-    photos: items(d.photos, PHOTO_MAX, (x) => ({ kind: oneOf(x.kind, KINDS, ""), album: str(x.album, 24), tone: cleanTone(x.tone, x.caption), caption: str(x.caption, 100), tr: tr(x), time: str(x.time, 30), trash: x.trash === true, ...cleanPicture(x, pictures) })),
+    photos: items(d.photos, PHOTO_MAX, (x) => cleanPhoto(x, pictures)),
     albums: items(d.albums, 5, (x) => (str(x.name) ? { name: str(x.name, 24), locked: x.locked === true } : null)),
     calendar: items(d.calendar, 8, (x) => (str(x.title) ? { date: str(x.date, 24), title: str(x.title, 80), memo: str(x.memo, 160), tr: tr(x) } : null)),
     music: { playlist: str(music.playlist, 60), tracks: items(music.tracks, 8, (x) => (str(x.title) ? { title: str(x.title, 80), artist: str(x.artist, 60) } : null)) },
@@ -1147,6 +1186,62 @@ function paintButton(items, label) {
   if (!todo.length) return null;
   const busy = painting && todo.includes(painting.item);
   return h("button", { type: "button", class: "pp-paint", disabled: Boolean(painting) && !busy, onclick: () => (busy ? painting.stop() : void paint(todo)) }, busy ? `그리는 중… 눌러서 그만두기${painting.left > 1 ? ` (${painting.left}장 남음)` : ""}` : label);
+}
+
+// ---------- 앨범 채우기 ----------
+const fills = new Map(); // 앨범을 채우는 중이거나 실패한 휴대폰 { mine, busy, error }
+const albumLacks = (data) => Math.max(0, (data.device.model === "letters" ? 5 : ALBUM_MIN) - data.photos.filter((p) => !p.chat && !p.trash).length);
+/** 앨범에 주인이 찍은 사진이 모자라면 AI를 한 번 더 불러 사진만 채운다. 휴대폰을 내려놓아도 끝까지 채워서 저장한다. */
+async function fillAlbum(mine, here, owner) {
+  if (fills.get(mine.id)?.busy) return;
+  const job = { mine, busy: true, error: "" };
+  fills.set(mine.id, job);
+  showAlbum(mine);
+  try {
+    const { data, key, name } = mine;
+    const connectionId = writerId(here);
+    if (!connectionId) throw new Error("방에 정해 둔 연결이 없어요");
+    const other = chooseStory(here, key, name);
+    const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
+    const base = here.talk && tale ? { ...tale, me: here.personaId ? here.me : tale.me } : here;
+    const there = new Set(data.photos.map((p) => p.img).filter(Boolean));
+    const [log, lore, pictures] = await Promise.all([
+      base.talk ? "" : recentLog(base, 6000).catch(() => ""),
+      owner.card ? "" : loreOf(base, name, 3000),
+      picturesOf([base.chatId, here.chatId, ...chooseConvos(here, key, name).map((c) => c.id)], [], [...there, data.device.wallpaper.img].filter(Boolean)),
+    ]);
+    const want = clamp(18 - data.photos.filter((p) => !p.chat).length, 8, 18);
+    const raw = obj(parseLoose(await ask(connectionId, albumPrompt({ room: base, person: owner, data, log, lore, memory: memoryOf(base, name).slice(0, 1800), pictures, want }), { system: ALBUM, max: 12_000, side: true })));
+    const fresh = [];
+    for (const p of list(raw.photos, want + 4).map((x) => cleanPhoto(obj(x), pictures))) {
+      if (p.img && there.has(p.img)) p.img = "";
+      if (p.img) there.add(p.img);
+      if (p.img || p.caption || p.draw) fresh.push(p);
+    }
+    if (!fresh.length) throw new Error("AI가 사진을 보내지 않았어요");
+    data.photos.push(...fresh);
+    for (const x of list(raw.albums, 5).map(obj)) if (str(x.name) && data.albums.length < 6 && !data.albums.some((a) => a.name === str(x.name, 24))) data.albums.push({ name: str(x.name, 24), locked: x.locked === true });
+    fills.delete(mine.id);
+    savePeek(mine);
+  } catch (e) {
+    if (!e.quiet) marinara.log.warn(e);
+    Object.assign(job, { busy: false, error: e.quiet ? "" : `사진을 더 넣지 못했어요. ${e.message}` });
+  }
+  showAlbum(mine);
+}
+function showAlbum(mine) {
+  if (!root.hidden && peek === mine && ui?.unlocked && ["photos", "album"].includes(top()?.view)) draw();
+}
+/** 앨범이 허전할 때 사진첩 아래에 붙는 단추 */
+function fillButton() {
+  const job = fills.get(peek.id);
+  const thing = isLetters() ? "그림" : "사진";
+  if (job?.busy) return h("p", { class: "pp-empty", role: "status" }, `${thing}을 더 찾는 중…`);
+  if (!albumLacks(peek.data)) return null;
+  return [
+    job?.error && h("p", { class: "pp-empty", role: "alert" }, job.error),
+    h("button", { type: "button", class: "pp-paint", onclick: () => void fillAlbum(peek, room, person) }, `${josa(peek.name, "이", "가")} ${isLetters() ? "그린" : "찍은"} ${thing} 더 넣기 (AI 1번)`),
+  ];
 }
 
 // ---------- 창 ----------
@@ -1475,7 +1570,7 @@ function showStart(message = "") {
       h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paintShots, onchange: (e) => { settings.paintShots = e.target.checked; saveSettings(); } }), h("span", {}, "앨범 사진도 열어 볼 때 그림으로 뽑기", h("small", {}, "사진을 누르면 그 한 장만 삽화 연결로 그려요. 이미 있는 삽화와 콘보방에서 주고받은 사진은 그대로 나와요."))),
       ...(text ? [h("p", { class: "pp-error", role: "alert" }, text)] : []),
       h("button", { type: "button", class: "pp-go", onclick: () => void makePhone() }, "몰래 집어 들기"),
-      h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 전에 본 휴대폰은 다시 봐도 무료예요."),
+      h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 앨범 사진이 모자라게 오면 한 번 더 불러서 채워요. 전에 본 휴대폰은 다시 봐도 무료예요."),
       history,
     );
     showJob();
@@ -1592,6 +1687,7 @@ async function makePhone() {
     }
     const wall = data.device.wallpaper;
     if (settings.paint && !wall.img && wall.draw && data.device.model !== "letters") void paint([wall], next, here);
+    if (albumLacks(data)) void fillAlbum(next, here, who);
   } catch (e) {
     if (job.stopped || e.quiet) return;
     marinara.log.warn(e);
@@ -1620,12 +1716,12 @@ const labelOf = (app) => {
 };
 function appsOf(data) {
   const has = { messages: data.messages, calls: data.calls, search: [...data.search, ...data.web.visits], videos: data.videos.history, sns: [...data.sns.accounts, ...data.sns.liked, ...data.sns.visited], voice: data.voice, notes: data.notes, photos: data.photos, calendar: data.calendar, music: data.music.tracks, pay: data.pay, alarms: data.alarms, places: data.places };
-  return [...Object.keys(has).filter((k) => has[k].length), ...data.extra.map((_, i) => `extra:${i}`), "settings"];
+  return [...Object.keys(has).filter((k) => has[k].length || (k === "photos" && data.device.model !== "letters")), ...data.extra.map((_, i) => `extra:${i}`), "settings"];
 }
 
 function holdPhone(old) {
   stopClock();
-  const p = [ready?.peek, painting?.mine].find((x) => x?.id === old.id) ?? old;
+  const p = [ready?.peek, painting?.mine, fills.get(old.id)?.mine].find((x) => x?.id === old.id) ?? old;
   if (ready?.peek === p) {
     ready = null;
     hideNotice();
@@ -2101,8 +2197,8 @@ const noteBody = (text) =>
 function kindText(p) {
   const n = room.me.name;
   if (isLetters())
-    return { got: `${josa(n, "이", "가")} 보내 준 그림`, sent: `${n}에게 보낸 그림`, together: `${josa(n, "과", "와")} 함께 있는 그림`, of: `${josa(n, "을", "를")} 그린 그림`, secret: `${n} 몰래 그린 그림`, show: `${n}에게 보여 주려고 그린 그림`, by: `${josa(n, "이", "가")} 여기에 그려 둔 그림` }[p.kind] ?? "";
-  return { got: `${josa(n, "이", "가")} 보낸 사진`, sent: `${n}에게 보낸 사진`, together: `${josa(n, "과", "와")} 함께 찍은 사진`, of: `${josa(n, "을", "를")} 찍은 사진`, secret: `${n} 몰래 찍은 사진`, show: `${n}에게 보여 주려고 찍은 사진`, by: `${josa(n, "이", "가")} 이 휴대폰으로 찍어 둔 사진` }[p.kind] ?? (p.from ? `'${p.from}' 방의 사진` : "");
+    return { own: "직접 그린 그림", got: `${josa(n, "이", "가")} 보내 준 그림`, sent: `${n}에게 보낸 그림`, together: `${josa(n, "과", "와")} 함께 있는 그림`, of: `${josa(n, "을", "를")} 그린 그림`, secret: `${n} 몰래 그린 그림`, show: `${n}에게 보여 주려고 그린 그림`, by: `${josa(n, "이", "가")} 여기에 그려 둔 그림` }[p.kind] ?? "";
+  return { own: "직접 찍은 사진", got: `${josa(n, "이", "가")} 보낸 사진`, sent: `${n}에게 보낸 사진`, together: `${josa(n, "과", "와")} 함께 찍은 사진`, of: `${josa(n, "을", "를")} 찍은 사진`, secret: `${n} 몰래 찍은 사진`, show: `${n}에게 보여 주려고 찍은 사진`, by: `${josa(n, "이", "가")} 이 휴대폰으로 찍어 둔 사진` }[p.kind] ?? (p.from ? `'${p.from}' 방의 사진` : "");
 }
 /** 사진에 적힌 때가 며칠 전인지. 알 수 없으면 null이다. */
 function ageOf(time, today) {
@@ -2139,6 +2235,7 @@ function shelves() {
   const open = live.filter((i) => !hidden.has(photos[i].album));
   const own = made.map((a) => ({ key: `=${a.name}`, name: a.name, locked: a.locked, items: live.filter((i) => photos[i].album === a.name) }));
   const auto = [
+    { key: "own", name: isLetters() ? "직접 그린 그림" : "직접 찍은 사진", items: open.filter((i) => ["own", "of", "secret", "show"].includes(photos[i].kind)) },
     { key: "talk", name: isLetters() ? "주고받은 그림" : "주고받은 사진", items: open.filter((i) => ["got", "sent"].includes(photos[i].kind) || photos[i].from) },
     { key: "trash", name: isLetters() ? "찢어 둔 그림" : "최근 삭제된 항목", items: order.filter((i) => photos[i].trash) },
   ].filter((a) => a.items.length);
@@ -2321,7 +2418,7 @@ const VIEWS = {
     };
     return page(labelOf("photos"), [
       folders.length > 0 && h("div", { class: "pp-seg", role: "tablist" }, Object.keys(names).map((k) => h("button", { type: "button", role: "tab", "aria-selected": String(k === tab), onclick: () => { ui.shelf = k; draw(); } }, names[k]))),
-      tab === "folders" ? h("div", { class: "pp-shelves" }, folders.map(card)) : [photoGrid(open), drawAll(open)],
+      tab === "folders" ? h("div", { class: "pp-shelves" }, folders.map(card)) : [open.length ? photoGrid(open) : h("p", { class: "pp-empty" }, isLetters() ? "그림이 없어요" : "사진이 없어요"), drawAll(open), fillButton()],
     ], { cls: "pp-album", big: true, sub: `${open.length}장`, right: tools("find", "more") });
   },
   album(key) {
