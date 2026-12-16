@@ -1,0 +1,15 @@
+{
+  "kind": "marinara.personal-extension",
+  "version": 1,
+  "config": {
+    "name": "Phone Peek",
+    "version": "0.6.0",
+    "description": "캐릭터가 지금 쓰고 있을 법한 휴대폰을 몰래 열어 봐요. 콘보방에서 나눈 대화와 롤플에서 있었던 일이 그대로 이어지고, 앨범 사진, 인스타그램 부계정, 유튜브, 인터넷 기록, 음성 메모가 성격과 관계에 맞춰 달라져요.",
+    "runtime": "client",
+    "capabilities": [
+      "full_page_access"
+    ],
+    "jsPath": "extension.js",
+    "cssPath": "extension.css"
+  }
+}
