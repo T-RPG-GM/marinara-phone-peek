@@ -10,7 +10,9 @@ const PICTURE_SIZE = [832, 1216];
 const THUMB = 320; // 서버가 만들어 주는 작은 그림의 폭
 const KEEP_PER_PERSON = 4;
 const KEEP_BYTES = 700_000;
-const SCOUT_ROOMS = 40; // 카드 없는 NPC 이름을 찾아보는 최근 롤플방 수
+const SCOUT_ROOMS = 40; // 이름을 찾을 때 엑스트라까지 들여다보는 최근 롤플방 수
+const MOB_ROOMS = 12; // 캐릭터를 눌렀을 때 엑스트라를 찾아보는 그 사람의 최근 롤플방 수
+const MOB_FIRST = 8;
 const CROWD_FIRST = 7; // 다른 방 사람을 처음에 보여 주는 수
 
 // ---------- 기종 ----------
@@ -425,7 +427,7 @@ function chooseStory(here, key, name) {
 let world = { chats: [], stories: [], names: new Map(), faces: new Map() }; // 내 방 전부. 창을 열 때 읽는다.
 let atRoom = null; // 마리나라 화면에 열려 있는 방. 홈 화면이면 없다.
 let everyRoom = []; // 열려 있는 방이 맨 앞이고, 그다음은 최근에 이야기한 순서다.
-let crowd = []; // 고를 수 있는 사람들 { id, key, name, avatar, near, rooms }
+let crowd = []; // 고를 수 있는 사람들 { id, key, name, avatar, near, mob, rooms }. mob은 카드가 없는 엑스트라다.
 let casts = {}; // 방마다 찾아 둔 카드 없는 NPC { 방: { at, npcs: [[이름, 얼굴]] } }
 const roomCalled = (name) => name || "이름 없는 방";
 /** 모든 방의 인물을 한 사람에 한 칸씩 모은다. 카드 없는 NPC는 같은 캐릭터들이 나오는 방끼리만 같은 사람으로 본다. */
@@ -443,46 +445,52 @@ function gather() {
     for (const p of [...cast, ...npcs]) {
       if (!p.name) continue;
       const id = p.key.startsWith("*") ? `${p.key}|${mark}` : p.key;
-      const one = found.get(id) ?? { id, key: p.key, name: p.name, avatar: "", near, rooms: [] };
+      const one = found.get(id) ?? { id, key: p.key, name: p.name, avatar: "", near, mob: id !== p.key, rooms: [] };
       one.avatar ||= p.avatar || "";
       if (one.rooms.at(-1) !== r) one.rooms.push(r);
       found.set(id, one);
     }
   }
-  const rank = (p) => (p.near ? 0 : p.key.startsWith("*") ? 2 : 1);
-  crowd = [...found.values()].sort((a, b) => rank(a) - rank(b));
+  crowd = [...found.values()].sort((a, b) => Number(b.near) - Number(a.near) || Number(a.mob) - Number(b.mob));
 }
-let scouting = false;
-/** 최근 롤플방을 뒤에서 하나씩 들여다보고 카드 없는 NPC 이름을 모은다. 찾은 것은 저장해 두고, 다음부터는 새 글이 올라온 방만 다시 읽는다. */
-async function scout(tell) {
-  if (scouting) return;
-  scouting = true;
-  const recent = world.stories.slice(0, SCOUT_ROOMS);
-  const found = Object.fromEntries(recent.filter((r) => casts[r.id]).map((r) => [r.id, casts[r.id]]));
-  const todo = recent.filter((r) => found[r.id]?.at !== r.at && r.id !== atRoom?.chatId);
-  const wasNew = todo.length > 0;
-  const mine = new Map();
-  const nameOf = (id) => mine.get(id) ?? mine.set(id, api(`/characters/personas/${encodeURIComponent(id)}`).then((p) => str(p?.name, 60) || str(cardOf(p)?.name, 60), () => "")).get(id);
-  let memory = true;
-  const work = async () => {
-    for (let r; !root.hidden && (r = todo.shift()); ) {
-      const path = `/chats/${encodeURIComponent(r.id)}`;
-      let ok = true;
-      const missing = (e) => { if (e.status !== 404) ok = false; return null; };
-      const [state, memo, myName] = await Promise.all([
-        api(`${path}/game-state`).catch(missing),
-        memory ? api(`/memory-module${path}/scenes`).catch((e) => { if (e.status === 404) memory = false; return missing(e); }) : null,
-        r.persona ? nameOf(r.persona) : "",
-      ]);
-      if (!ok) continue;
-      found[r.id] = { at: r.at, npcs: npcsIn(state, memo, [myName, world.names.get(r.as), ...r.ids.map((id) => world.names.get(id))]).map((p) => [p.name, p.avatar.length < 300 ? p.avatar : ""]) };
-      casts = { ...casts, [r.id]: found[r.id] };
-      tell();
+/** 이 방에 나오는 캐릭터. 엑스트라는 이 사람 밑에 펼쳐진다. */
+const hostOf = (chatId) => crowd.find((p) => !p.mob && p.rooms.some((r) => r.id === chatId))?.id ?? "";
+const looking = new Map(); // 엑스트라를 찾는 중이거나 차례를 기다리는 방
+const myNames = new Map();
+let scouts = 0, hasMemory = true, castChanged = false;
+/** 롤플방을 들여다보고 엑스트라 이름을 모은다. 찾은 것은 저장해 두고, 다음부터는 새 글이 올라온 방만 다시 읽는다. */
+function scout(stories) {
+  for (const r of stories) if (r.mode === "roleplay" && r.id !== atRoom?.chatId && casts[r.id]?.at !== r.at && !looking.has(r.id)) looking.set(r.id, { r, busy: false });
+  for (let n = scouts; n < 2; n++) void look();
+}
+async function look() {
+  scouts++;
+  const nameOf = (id) => myNames.get(id) ?? myNames.set(id, api(`/characters/personas/${encodeURIComponent(id)}`).then((p) => str(p?.name, 60) || str(cardOf(p)?.name, 60), () => "")).get(id);
+  for (let job; !root.hidden && (job = [...looking.values()].find((x) => !x.busy)); ) {
+    job.busy = true;
+    const { r } = job;
+    const path = `/chats/${encodeURIComponent(r.id)}`;
+    let ok = true;
+    const missing = (e) => { if (e.status !== 404) ok = false; return null; };
+    const [state, memo, myName] = await Promise.all([
+      api(`${path}/game-state`).catch(missing),
+      hasMemory ? api(`/memory-module${path}/scenes`).catch((e) => { if (e.status === 404) hasMemory = false; return missing(e); }) : null,
+      r.persona ? nameOf(r.persona) : "",
+    ]);
+    looking.delete(r.id);
+    if (ok) {
+      casts = { ...casts, [r.id]: { at: r.at, npcs: npcsIn(state, memo, [myName, world.names.get(r.as), ...r.ids.map((id) => world.names.get(id))]).map((p) => [p.name, p.avatar.length < 300 ? p.avatar : ""]) } };
+      castChanged = true;
     }
-  };
-  await Promise.all([work(), work()]);
-  scouting = false;
-  if (wasNew) store(() => ({ cast: found })).catch(() => {});
+    gather();
+    showCrowd();
+  }
+  if (--scouts) return;
+  looking.clear();
+  if (!castChanged) return;
+  castChanged = false;
+  const kept = Object.fromEntries(everyRoom.filter((r) => casts[r.id]).slice(0, 80).map((r) => [r.id, casts[r.id]]));
+  store(() => ({ cast: kept })).catch(() => {});
 }
 
 // 별표 안은 서술과 속마음이라 메신저에는 안 보낸 말이다. 한 단어만 강조한 별표는 글자로 남긴다.
@@ -1176,7 +1184,7 @@ let room = null; // 지금 고른 사람의 방
 const roomsRead = new Map(); // 창을 연 동안 읽은 방. 사람을 바꿔 골라도 다시 읽지 않는다.
 let links = []; // 마리나라에 있는 연결들. 창을 열 때 읽는다.
 let person = null;
-let pick = { id: "", key: "", other: "", model: "", chatId: "" };
+let pick = { id: "", key: "", other: "", model: "", chatId: "", under: "" }; // under는 엑스트라를 펼쳐 둔 캐릭터
 let showCrowd = () => {}; // 시작 화면의 사람 목록을 다시 그린다.
 let peek = null; // 지금 들고 있는 휴대폰
 let ui = null; // { folded, unlocked, nav, screen, minutes }
@@ -1226,10 +1234,9 @@ async function open() {
     const kept = atRoom ? pick.chatId === atRoom.chatId : everyRoom.some((r) => r.id === pick.chatId);
     if (!kept || (pick.id !== "*" && !crowd.some((p) => p.id === pick.id))) {
       const first = atRoom && !crowd[0]?.near ? null : crowd[0];
-      pick = { id: first?.id ?? "*", key: first?.key ?? "*", other: "", model: "", chatId: (first?.rooms ?? everyRoom)[0].id };
-    }
+      pick = { id: first?.id ?? "*", key: first?.key ?? "*", other: "", model: "", chatId: (first?.rooms ?? everyRoom)[0].id, under: "" };
+    } else if (!crowd.find((p) => p.id === pick.id)?.mob) pick.under = "";
     showHere();
-    void scout(() => { gather(); showCrowd(); });
   } catch (e) {
     stage.replaceChildren(h("p", { class: "pp-note" }, `방을 읽지 못했어요. ${e.message}`));
   }
@@ -1314,7 +1321,7 @@ function showStart(message = "") {
   gather();
   // 이름을 써서 본 사람은 다음부터 목록에 한 칸이 생긴다.
   const typed = pick.id === "*" && pick.other.trim() && crowd.find((p) => p.key === `*${pick.other.trim()}` && p.rooms.some((r) => r.id === pick.chatId));
-  if (typed) pick = { ...pick, id: typed.id, key: typed.key, other: "" };
+  if (typed) pick = { ...pick, id: typed.id, key: typed.key, other: "", under: hostOf(pick.chatId) };
   const anyone = () => ({ id: "*", key: "*", name: "다른 사람", avatar: "", rooms: everyRoom.slice(0, 100) });
   const chosen = () => crowd.find((p) => p.id === pick.id) ?? anyone();
   const key = () => (pick.key === "*" ? `*${pick.other.trim()}` : pick.key);
@@ -1373,30 +1380,60 @@ function showStart(message = "") {
       more || "");
   };
   // 사람 목록. 지금 방 사람은 모두, 다른 방 사람은 최근 순서로 몇 명만 보이고 찾거나 펼치면 다 나온다.
-  let seek = "", spread = false;
+  let seek = "", spread = false, allMobs = false;
   const people = h("div", { class: "pp-crowd", role: "radiogroup", "aria-label": "누구의 휴대폰" });
-  const choose = (p, chatId) => {
-    pick = { id: p.id, key: p.key, other: pick.other, model: "", chatId };
+  const set = (next) => {
+    pick = { ...pick, model: "", ...next };
     showCrowd();
     void drawRest();
   };
+  const storiesOf = (p) => p.rooms.filter((r) => r.mode === "roleplay");
+  /** 캐릭터를 누르면 같이 나온 엑스트라가 펼쳐지고, 한 번 더 누르면 접힌다. */
+  const choose = (p) => {
+    if (p.id === "*") return set({ id: "*", key: "*", chatId: p.rooms[0].id, under: "" });
+    if (p.mob) {
+      const open = crowd.find((x) => x.id === pick.under && x.rooms.some((r) => p.rooms.includes(r)));
+      return set({ id: p.id, key: p.key, chatId: (p.rooms.find((r) => r.id === pick.chatId) ?? p.rooms[0]).id, under: open?.id ?? hostOf(p.rooms[0].id) });
+    }
+    const under = pick.id === p.id && pick.under ? "" : p.id;
+    allMobs = false;
+    if (under) scout(storiesOf(p).slice(0, MOB_ROOMS));
+    if (pick.id !== p.id) return set({ id: p.id, key: p.key, chatId: p.rooms[0].id, under });
+    pick.under = under;
+    showCrowd();
+  };
   const tile = (p) => {
     const where = p.id !== "*" && !p.near && (p.rooms.length > 1 ? `방 ${p.rooms.length}개` : roomCalled(p.rooms[0].name));
-    return h("button", { type: "button", role: "radio", class: "pp-person", "aria-checked": String(pick.id === p.id), onclick: () => choose(p, p.rooms[0].id) },
+    return h("button", { type: "button", role: "radio", class: "pp-person", "aria-checked": String(pick.id === p.id), "data-open": pick.under === p.id ? "" : null, onclick: () => choose(p) },
       p.id === "*" ? h("span", { class: "pp-face pp-face-add" }, "+") : face(p), h("span", { class: "pp-person-name" }, p.name), where && h("small", {}, where));
   };
-  const group = (label, rows) => (rows.length ? [label && h("h3", {}, label), h("div", { class: "pp-people" }, rows.map(tile))] : []);
-  const find = h("input", { class: "pp-input", type: "search", maxlength: "40", placeholder: "이름이나 방 이름으로 찾기", "aria-label": "이름이나 방 이름으로 찾기", oninput: (e) => { seek = e.target.value.trim().toLowerCase(); showCrowd(); } });
+  const mobBox = (host) => {
+    const at = new Set(storiesOf(host).map((r) => r.id));
+    if (!at.size) return null;
+    const mobs = crowd.filter((p) => p.mob && p.rooms.some((r) => at.has(r.id)));
+    const shown = allMobs ? mobs : mobs.slice(0, MOB_FIRST);
+    const mine = mobs.find((p) => p.id === pick.id);
+    if (mine && !shown.includes(mine)) shown.splice(-1, 1, mine);
+    const searching = [...at].some((id) => looking.has(id));
+    return h("div", { class: "pp-mobs" },
+      h("small", {}, mobs.length ? "같이 나온 사람" : searching ? "같이 나온 사람을 찾는 중…" : "같이 나온 엑스트라가 없어요"),
+      shown.map((p) => h("button", { type: "button", role: "radio", class: "pp-mob", "aria-checked": String(pick.id === p.id), onclick: () => choose(p) }, p.name)),
+      mobs.length > shown.length && h("button", { type: "button", class: "pp-mob pp-mob-more", onclick: () => { allMobs = true; showCrowd(); } }, `${mobs.length - shown.length}명 더`));
+  };
+  const group = (label, rows) => (rows.length ? [label && h("h3", {}, label), h("div", { class: "pp-people" }, rows.flatMap((p) => [tile(p), pick.under === p.id && mobBox(p)]))] : []);
+  const find = h("input", { class: "pp-input", type: "search", maxlength: "40", placeholder: "이름이나 방 이름으로 찾기", "aria-label": "이름이나 방 이름으로 찾기", oninput: (e) => { seek = e.target.value.trim().toLowerCase(); if (seek) scout(world.stories.slice(0, SCOUT_ROOMS)); showCrowd(); } });
   showCrowd = () => {
-    find.hidden = crowd.length <= CROWD_FIRST;
+    // 엑스트라는 여기 안 나온다. 지금 방에 캐릭터가 하나도 없을 때만 대신 보여 준다.
+    const cards = crowd.filter((p) => !p.mob || (p.near && !atRoom.people.length));
+    find.hidden = cards.length <= CROWD_FIRST;
     if (seek) {
       const has = (text) => text.toLowerCase().includes(seek);
-      const hits = crowd.filter((p) => has(p.name) || p.rooms.some((r) => has(r.name))).sort((a, b) => Number(has(b.name)) - Number(has(a.name)));
-      return people.replaceChildren(...group("", [...hits.slice(0, 60), anyone()]), hits.length ? "" : h("p", { class: "pp-note" }, "찾는 이름이 없어요. '다른 사람'을 눌러 이름을 직접 쓸 수 있어요."));
+      const hits = crowd.filter((p) => has(p.name) || (!p.mob && p.rooms.some((r) => has(r.name)))).sort((a, b) => Number(has(b.name)) - Number(has(a.name)));
+      return people.replaceChildren(...group("", [...hits.slice(0, 60), anyone()]), hits.length ? "" : h("p", { class: "pp-note" }, looking.size ? "찾는 중…" : "찾는 이름이 없어요. '다른 사람'을 눌러 이름을 직접 쓸 수 있어요."));
     }
-    const near = crowd.filter((p) => p.near), far = crowd.filter((p) => !p.near);
+    const near = cards.filter((p) => p.near), far = cards.filter((p) => !p.near);
     const first = spread ? far : far.slice(0, CROWD_FIRST);
-    const mine = far.find((p) => p.id === pick.id);
+    const mine = far.find((p) => p.id === (pick.under || pick.id));
     if (mine && !first.includes(mine)) first.splice(-1, 1, mine);
     people.replaceChildren(
       ...group(near.length ? `지금 방 · ${roomCalled(atRoom.name)}` : "", far.length ? near : [...near, anyone()]),
@@ -1423,7 +1460,7 @@ function showStart(message = "") {
     }
     rest.inert = false;
     const { rooms } = chosen();
-    const where = rooms.length > 1 && h("select", { class: "pp-input", onchange: (e) => choose(chosen(), e.target.value) },
+    const where = rooms.length > 1 && h("select", { class: "pp-input", onchange: (e) => set({ chatId: e.target.value }) },
       rooms.map((r) => h("option", { value: r.id }, `${roomCalled(r.name)} · ${r.mode === "conversation" ? "콘보" : "롤플"} · ${r.id === atRoom?.chatId ? "지금 방" : agoText(new Date(r.at))}`)));
     if (where) where.value = room.chatId;
     drawModels();
@@ -1444,6 +1481,8 @@ function showStart(message = "") {
     showJob();
   };
   stage.replaceChildren(h("div", { class: "pp-start" }, h("h2", {}, "누구 휴대폰을 볼까요?"), jobBox, find, people, rest));
+  const host = crowd.find((p) => p.id === pick.under);
+  if (host) scout(storiesOf(host).slice(0, MOB_ROOMS));
   showCrowd();
   void drawRest(message);
   showJob();
@@ -1593,7 +1632,7 @@ function holdPhone(old) {
   }
   peek = p;
   const owner = crowd.find((x) => x.key === p.key && x.rooms.some((r) => r.id === p.chatId));
-  if (pick.chatId !== p.chatId || pick.id !== owner?.id) pick = { id: owner?.id ?? "*", key: owner?.key ?? "*", other: owner ? "" : p.name, model: "", chatId: p.chatId };
+  if (pick.chatId !== p.chatId || pick.id !== owner?.id) pick = { id: owner?.id ?? "*", key: owner?.key ?? "*", other: owner ? "" : p.name, model: "", chatId: p.chatId, under: owner?.mob ? hostOf(p.chatId) : "" };
   person = [...room.people, ...room.npcs].find((x) => x.key === p.key) ?? { key: p.key, name: p.name, card: null, avatar: "" };
   const d = p.data.device;
   const [hh, mm] = p.data.status.time.split(":").map(Number);

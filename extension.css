@@ -236,9 +236,10 @@
   font-weight: 600;
 }
 .pp-people {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  grid-auto-flow: dense;
+  align-items: start;
   gap: 6px;
   margin: 0 -8px;
 }
@@ -247,7 +248,6 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: 80px;
   padding: 10px 4px;
   border-radius: 18px;
   font-size: 13px;
@@ -257,6 +257,44 @@
 .pp-root .pp-person[aria-checked="true"] {
   background: var(--ui-chip);
   font-weight: 600;
+}
+.pp-root .pp-person[data-open] {
+  background: var(--ui-chip);
+}
+/* 누른 캐릭터가 있는 줄 바로 아래에 펼쳐진다. 뒤에 오는 사람들이 그 줄의 빈칸을 채운다. */
+.pp-mobs {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 8px 8px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--ui-card);
+}
+.pp-mobs small {
+  flex-basis: 100%;
+  color: var(--ui-sub);
+  font-size: 12px;
+}
+.pp-root .pp-mob {
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--ui-chip);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-root .pp-mob[aria-checked="true"] {
+  background: var(--ui-on);
+  color: var(--ui-on-fg);
+  font-weight: 600;
+}
+.pp-root .pp-mob-more {
+  background: none;
+  color: var(--ui-sub);
 }
 .pp-person > :not(.pp-face) {
   max-width: 100%;
