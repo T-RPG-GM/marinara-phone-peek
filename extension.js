@@ -386,7 +386,7 @@ const dateOf = (v) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 /** 목록에 보이는 시각. 오늘이면 몇 시, 어제면 "어제", 그 전이면 날짜. */
-const daysAgo = (d) => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
+const daysAgo = (d, now = Date.now()) => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
 function agoText(d) {
   const days = daysAgo(d);
   return days <= 0 ? clockText(d) : days === 1 ? "어제" : `${d.getMonth() + 1}월 ${d.getDate()}일`;
@@ -513,8 +513,8 @@ const cleanLine = (text) => {
   return t.replace(/\*([^*\n]+)\*/g, (_, x) => (/\s/.test(x.trim()) || x.length > 6 ? "" : x)).replace(/\bsticker:\w+:/gi, "(스티커)").replace(/(^|\s):[a-z0-9_]{2,40}:(?=\s|$)/gi, "$1").replace(/\s{2,}/g, " ").trim();
 };
 /** 콘보방의 진짜 대화를 말풍선으로 바꾼다. me는 휴대폰 주인이 한 말이다. */
-async function readConvo(here, chat, owner) {
-  const raw = await api(`/chats/${encodeURIComponent(chat.id)}/messages?limit=60`).catch(() => null);
+async function readConvo(here, chat, owner, limit = 60, keep = CONVO_LINES) {
+  const raw = await api(`/chats/${encodeURIComponent(chat.id)}/messages?limit=${limit}`).catch(() => null);
   const rows = list(Array.isArray(raw) ? raw : (raw?.items ?? raw?.messages), 200).filter((m) => m && typeof m.content === "string").sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   const cast = chat.ids.map((id) => here.convos.names.get(id) || (id === owner.key ? owner.name : "")).filter(Boolean);
   const lines = [];
@@ -555,7 +555,7 @@ async function readConvo(here, chat, owner) {
     }
   }
   const group = chat.ids.length > 1;
-  return { chatId: chat.id, title: chat.name, group, lines: lines.slice(-CONVO_LINES), calls: calls.slice(-4).reverse() };
+  return { chatId: chat.id, title: chat.name, group, lines: lines.slice(-keep), calls: calls.slice(-4).reverse() };
 }
 /** AI에게 보여 줄 글. 오래된 말부터 줄인다. */
 function convoText(convo, here, budget) {
@@ -729,6 +729,36 @@ function albumPrompt({ room, person, data, log, memory, lore, pictures, want }) 
     `WANTED: ${want} new photos, at least ${Math.ceil(want * 0.6)} of them "own".`,
   ].filter(Boolean).join("\n\n");
 }
+const OLDER = `You write the OLDER part of one messenger thread on a character's private phone, what shows up when someone scrolls up past the top. Return one JSON object on one line and nothing else: {"lines":[{"me":true,"text":"","day":"12월 3일 수요일","time":"오후 3:12"}]}
+
+- Everything you write was sent BEFORE the first line of THREAD. Never continue THREAD, never answer it, never repeat it. Nobody in your lines knows anything that happened later: no hint of what THREAD, MEMORY or LOG only reach afterwards.
+- 18 to 26 lines over two to four earlier days, oldest first, and the last of them leads up to the first line of THREAD. At least one of those days is about nothing important.
+- day is the date it was sent, on every line, the same day as the start of THREAD or earlier, never later. time is the clock time, also before THREAD when it is the same day.
+- me:true is the phone's owner. Both sides type as they do in THREAD: length, spacing, punctuation, emoji habit, level of politeness. If the two were less close back then, let it show.
+- Short, messy, real: errands, plans, jokes, a question left unanswered, a photo mentioned in words. Use what the card, MEMORY and LOG say happened before THREAD; never contradict them, and do not invent large facts.
+- deleted:true on at most one line. In a group, who is the name of the one speaking; otherwise leave who out. Automatic senders (banks, deliveries) only send their notices.
+- If these two cannot have written to each other before THREAD (they had only just met or swapped numbers), return {"lines":[],"first":true}.
+- Nothing sexual, and no romance between a minor and an adult.
+- LANGUAGE is the language of the lines. When they are not in Korean, each line also has "tr", a natural Korean translation.`;
+function olderPrompt({ room, person, data, thread, log, memory, lore, start }) {
+  const other = thread.group ? null : knownAs(thread.name, room);
+  const say = (l) => `[${l.me ? person.name : l.who || thread.name}] ${l.deleted ? "(deleted) " : ""}${l.text || "(a photo)"}${l.time || l.day ? ` (${[l.day, l.time].filter(Boolean).join(" ")})` : ""}`;
+  return [
+    `PHONE OWNER: ${person.name}`,
+    cardText(room, person, 3000),
+    `THE OTHER LEAD: ${room.me.name}. Between the two of them now: ${data.tie.now || "see LOG"}`,
+    `THREAD IS WITH: ${thread.name}${thread.group ? " (a group)" : " (the name as the owner saved it)"}${thread.lead ? `, who is ${room.me.name}` : ""}`,
+    thread.lead ? cardText(room, room.me, 1500) : other?.card ? `WHO THAT IS:\n${cardText(room, other, 2500)}` : "",
+    lore ? `LOREBOOK:\n${lore}` : "",
+    memory ? `MEMORY:\n${memory}` : "",
+    log ? `LOG of the story, later than what you write, for facts and tone only:\n${log}` : "",
+    data.device.model === "letters" ? "This world has no phones: the lines are letters and notes, longer and fewer (6 to 10)." : "",
+    `TODAY: ${data.status.date || dayText(new Date())}`,
+    `LANGUAGE: ${settings.language === "ko" ? "Korean" : "the one this person uses in THREAD"}`,
+    `THREAD, from its first line (${start}):\n${thread.lines.slice(0, 24).map(say).join("\n").slice(0, 3500)}`,
+    `Now write what came before "${str(thread.lines[0]?.text, 60) || "(a photo)"}".`,
+  ].filter(Boolean).join("\n\n");
+}
 const slyText = (sly) => sly.map((x) => `To ${x.to}: "${x.sent}"${x.got ? ` / they answered: "${x.got}"` : " / no answer"}`).join("\n");
 function replyPrompt({ room, person, data, thread, log, now }) {
   const other = thread.group ? null : knownAs(thread.name, room);
@@ -895,19 +925,23 @@ function patternPath(digits) {
   return out;
 }
 const cleanPhoto = (x, pictures) => ({ kind: oneOf(x.kind, KINDS, ""), album: str(x.album, 24), tone: cleanTone(x.tone, x.caption), caption: str(x.caption, 100), tr: str(x.tr, 1500), time: str(x.time, 30), trash: x.trash === true, ...cleanPicture(x, pictures) });
-/** 콘보방의 진짜 대화를 메신저에 끼운다. AI는 저장한 이름, 고정, 안 읽은 수, 쓰다 만 글만 정한다. */
-function putConvos(phone, rawThreads, convos, me) {
-  // 이야기 속 날짜가 오늘과 다르면, 오늘 나눈 말이 그 날짜에 오도록 모두 같은 만큼 옮긴다.
-  const today = phone.status.date && dayOf(phone.status.date);
-  const now = new Date();
+/** 이야기 속 날짜가 휴대폰을 만든 날(now)과 다르면, 그날 나눈 말이 그 날짜에 오도록 모두 같은 만큼 옮긴다. */
+function storyDays(date, now = Date.now()) {
+  const today = date && dayOf(date);
   const on = (at) => {
-    const ago = daysAgo(at);
+    const ago = daysAgo(at, now);
     if (!today) return { ago, d: new Date(at), week: WEEKDAY[new Date(at).getDay()] };
-    const d = new Date(now.getFullYear(), today.month - 1, today.day - ago);
+    const d = new Date(new Date(now).getFullYear(), today.month - 1, today.day - ago);
     return { ago, d, week: WEEKDAY[today.week ? (((WEEKDAY.indexOf(today.week) - ago) % 7) + 7) % 7 : d.getDay()] };
   };
-  const dayAt = (at) => { const { d, week } = on(at); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${week}요일`; };
-  const timeAt = (at) => { const { ago, d } = on(at); return ago <= 0 ? clockText(new Date(at)) : ago === 1 ? "어제" : `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+  return {
+    dayAt: (at) => { const { d, week } = on(at); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${week}요일`; },
+    timeAt: (at) => { const { ago, d } = on(at); return ago <= 0 ? clockText(new Date(at)) : ago === 1 ? "어제" : `${d.getMonth() + 1}월 ${d.getDate()}일`; },
+  };
+}
+/** 콘보방의 진짜 대화를 메신저에 끼운다. AI는 저장한 이름, 고정, 안 읽은 수, 쓰다 만 글만 정한다. */
+function putConvos(phone, rawThreads, convos, me) {
+  const { dayAt, timeAt } = storyDays(phone.status.date);
   const made = new Map(list(rawThreads, 12).map((t) => [str(obj(t).real), obj(t)]));
   const real = convos.filter((c) => c.lines.length).map((c) => {
     const t = made.get(c.id) ?? (c.group ? {} : (list(rawThreads, 12).map(obj).find((x) => x.lead === true) ?? {}));
@@ -917,7 +951,7 @@ function putConvos(phone, rawThreads, convos, me) {
     const told = list(t.lines, 12).map(obj).filter((l) => l.story === true && !l.deleted && str(l.text) && !c.lines.some((x) => x.text === str(l.text, 600))).slice(0, 8).map((l) => ({ me: l.me === true, who: l.me === true ? "" : me, text: str(l.text, 600), tr: str(l.tr, 1500), time: str(l.time, 24), deleted: false }));
     return {
       name: str(t.name, 40) || (c.group ? c.title : me) || "대화방", time: end.at ? timeAt(end.at) : "", unread: end.me ? 0 : clamp(Math.round(Number(t.unread) || 0), 0, 999),
-      pinned: t.pinned === true, lead: !c.group, group: c.group, real: true, draft: str(t.draft, 500), draftTr: str(t.draftTr, 1500),
+      pinned: t.pinned === true, lead: !c.group, group: c.group, real: true, chat: c.chatId, draft: str(t.draft, 500), draftTr: str(t.draftTr, 1500),
       lines: [...c.lines.map(({ at, ...l }) => ({ ...l, day: at ? dayAt(at) : "" })), ...told, ...gone],
     };
   });
@@ -1269,6 +1303,13 @@ function paintButton(items, label) {
   return h("button", { type: "button", class: "pp-paint", disabled: Boolean(painting) && !busy, onclick: () => (busy ? painting.stop() : void paint(todo)) }, busy ? `그리는 중… 눌러서 그만두기${painting.left > 1 ? ` (${painting.left}장 남음)` : ""}` : label);
 }
 
+/** 콘보방에서 열었으면 설정, 기억, 롤플 글은 이어진 롤플방 것을 본다. */
+async function storyOf(here, key, name) {
+  const other = here.talk ? chooseStory(here, key, name) : null;
+  const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
+  return tale ? { ...tale, me: here.personaId || here.as ? here.me : tale.me } : here;
+}
+
 // ---------- 앨범 채우기 ----------
 const fills = new Map(); // 앨범을 채우는 중이거나 실패한 휴대폰 { mine, busy, error }
 const albumLacks = (data) => Math.max(0, (data.device.model === "letters" ? 5 : ALBUM_MIN) - data.photos.filter((p) => !p.chat && !p.trash).length);
@@ -1282,9 +1323,7 @@ async function fillAlbum(mine, here, owner) {
     const { data, key, name } = mine;
     const connectionId = writerId(here);
     if (!connectionId) throw new Error("방에 정해 둔 연결이 없어요");
-    const other = chooseStory(here, key, name);
-    const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
-    const base = here.talk && tale ? { ...tale, me: here.personaId || here.as ? here.me : tale.me } : here;
+    const base = await storyOf(here, key, name);
     const there = new Set(data.photos.map((p) => p.img).filter(Boolean));
     const [log, lore, pictures] = await Promise.all([
       base.talk ? "" : recentLog(base, 6000).catch(() => ""),
@@ -1651,7 +1690,7 @@ function showStart(message = "") {
       h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paintShots, onchange: (e) => { settings.paintShots = e.target.checked; saveSettings(); } }), h("span", {}, "앨범 사진도 열어 볼 때 그림으로 뽑기", h("small", {}, "사진을 누르면 그 한 장만 삽화 연결로 그려요. 이미 있는 삽화와 콘보방에서 주고받은 사진은 그대로 나와요."))),
       ...(text ? [h("p", { class: "pp-error", role: "alert" }, text)] : []),
       h("button", { type: "button", class: "pp-go", onclick: () => void makePhone() }, "몰래 집어 들기"),
-      h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 앨범 사진이 모자라게 오면 한 번 더 불러서 채워요. 전에 본 휴대폰은 다시 봐도 무료예요."),
+      h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 앨범 사진이 모자라게 오면 한 번 더 불러서 채워요. 대화방 맨 위에서 이전 대화를 더 볼 때도 한 번 불러요. 전에 본 휴대폰은 다시 봐도 무료예요."),
       history,
     );
     showJob();
@@ -1803,7 +1842,7 @@ function appsOf(data) {
 
 function holdPhone(old) {
   stopClock();
-  const p = [ready?.peek, painting?.mine, fills.get(old.id)?.mine].find((x) => x?.id === old.id) ?? old;
+  const p = [ready?.peek, painting?.mine, fills.get(old.id)?.mine, [...olds.values()].find((x) => x.mine.id === old.id)?.mine].find((x) => x?.id === old.id) ?? old;
   if (ready?.peek === p) {
     ready = null;
     hideNotice();
@@ -2373,7 +2412,16 @@ const VIEWS = {
     if (replies.has(t)) lines.push(h("div", { class: "pp-line first" }, avatar(t.name, false, t.group), h("span", { class: "pp-bubble pp-dots", role: "status", "aria-label": "답을 쓰는 중" }, h("i", {}), h("i", {}), h("i", {}))));
     if (ui.said.get(i)) lines.push(h("p", { class: "pp-c-note" }, ui.said.get(i), ui.retry === i && h("button", { type: "button", onclick: () => void answer(i) }, "다시 물어보기")));
     const when = /오전|오후|방금|:/.test(t.time) ? peek.data.status.date : t.time;
-    return page(t.name, [talk && when && !t.lines[0]?.day && h("p", { class: "pp-daypill" }, when), ...lines], { cls: "pp-thread", end: true, right: tools("find", "menu"), foot: composer(i) });
+    const view = page(t.name, [olderButton(i), talk && when && !t.lines[0]?.day && h("p", { class: "pp-daypill" }, when), ...lines], { cls: "pp-thread", end: true, right: tools("find", "menu"), foot: composer(i) });
+    // 콘보방에 남은 말은 공짜라서, 맨 위까지 올리면 저절로 이어진다.
+    const scroll = view.querySelector(".pp-scroll");
+    let y = 0;
+    scroll.addEventListener("scroll", () => {
+      const up = scroll.scrollTop < y;
+      y = scroll.scrollTop;
+      if (up && y < 10 && t.real && !t.begun && !olds.get(t) && t.lines.length < OLDER_MAX) void pullOlder(peek, i, room, person);
+    }, { passive: true });
+    return view;
   },
   calls: () => page(labelOf("calls"), inset(peek.data.calls.map((c) =>
     row({ cls: c.kind === "missed" ? "pp-missed" : "", lead: avatar(c.name, peek.data.messages.some((t) => t.lead && t.name === c.name)), title: c.name, sub: h("span", { class: "pp-kind" }, !isLetters() && line(c.kind === "missed" ? "in" : c.kind), [isLetters() ? { out: "찾아감", in: "찾아옴", missed: "만나지 않음", cancelled: "돌아섬" }[c.kind] : { out: "건 전화", in: "받은 전화", missed: "부재중", cancelled: "걸다가 끊음" }[c.kind], c.length].filter(Boolean).join(" · ")), end: h("small", {}, c.time) }))), { big: true, right: tools("find", "more") }),
@@ -2704,6 +2752,87 @@ async function answer(i) {
   if (note && got.length) note.got = got.map((l) => l.text).join(" / ").slice(0, 200);
   if (!got.length) tell("");
   void savePeek(mine);
+}
+
+// ---------- 예전 대화 ----------
+const OLDER_STEP = 40, OLDER_MAX = 400;
+const olds = new Map(); // 예전 대화를 찾는 대화방 { mine, busy, error }
+/** 대화방 맨 위에 보이는 날짜 */
+const startOf = (t, data) => t.lines[0]?.day || (/오전|오후|방금|:/.test(t.time) ? data.status.date : t.time);
+/** 콘보방에 남아 있는 더 옛날 말. 공짜다. 지금 보이는 첫 말을 찾아 그 앞을 가져온다. */
+async function olderReal(mine, t, here, owner) {
+  const rooms = chooseConvos(here, mine.key, mine.name);
+  const chat = rooms.find((c) => c.id === t.chat) ?? rooms.find((c) => c.ids.length > 1 === Boolean(t.group));
+  if (!chat) return [];
+  const { lines } = await readConvo(here, chat, owner, t.lines.length + OLDER_STEP * 2, 100_000);
+  const head = t.lines.slice(0, 3);
+  const at = lines.findIndex((_, k) => head.every((x, n) => { const y = lines[k + n]; return y ? y.me === x.me && y.text === x.text && (y.img ?? "") === (x.img ?? "") : !x.day; }));
+  const { dayAt } = storyDays(mine.data.status.date, mine.at);
+  return at < 1 ? [] : lines.slice(Math.max(0, at - OLDER_STEP), at).map(({ at: when, ...l }) => ({ ...l, day: when ? dayAt(when) : "" }));
+}
+/** AI가 지어낸 예전 대화. 지금 보이는 첫 말보다 뒤의 날짜는 버리고 옛날 것부터 놓는다. */
+async function olderMade(mine, t, here, owner) {
+  const { data } = mine;
+  const connectionId = writerId(here);
+  if (!connectionId) throw new Error("방에 정해 둔 연결이 없어요");
+  const start = startOf(t, data);
+  const base = await storyOf(here, mine.key, mine.name);
+  const [log, lore] = await Promise.all([base.talk ? "" : recentLog(base, 4000).catch(() => ""), owner.card ? "" : loreOf(base, mine.name, 2500)]);
+  const raw = obj(parseLoose(await ask(connectionId, olderPrompt({ room: base, person: owner, data, thread: t, log, lore, memory: memoryOf(base, mine.name), start }), { system: OLDER, max: 10_000, side: true })));
+  const today = dayOf(data.status.date);
+  const from = ageOf(start, today) ?? 0;
+  let age = null;
+  const lines = list(raw.lines, 40).map(obj).filter((l) => str(l.text)).map((l) => {
+    age = ageOf(l.day, today) ?? age;
+    return { age, line: { me: l.me === true, ...(t.group && l.me !== true ? { who: str(l.who, 40) || t.name } : {}), text: str(l.text, 600), tr: str(l.tr, 1500), time: str((data.device.model === "letters" && l.day) || l.time, 24), day: str(l.day, 30), deleted: l.deleted === true } };
+  });
+  // 오늘보다 뒤의 날짜는 작년으로 계산되어 나온다.
+  const past = lines.filter((x) => x.age === null || (x.age >= from && (x.age < 330 || /년/.test(x.line.day)))).map((x, i) => ({ ...x, i })).sort((a, b) => (b.age ?? 0) - (a.age ?? 0) || a.i - b.i).map((x) => x.line);
+  if (!past.length && raw.first !== true) throw new Error(lines.length ? "AI가 예전이 아닌 대화를 보냈어요" : "AI가 대화를 보내지 않았어요");
+  return past;
+}
+/** 대화방의 맨 앞에 예전 대화를 붙인다. 휴대폰을 내려놓아도 끝까지 찾아서 저장한다. */
+async function pullOlder(mine, i, here, owner) {
+  const t = mine.data.messages[i];
+  if (olds.get(t)?.busy) return;
+  const job = { mine, busy: true, error: "" };
+  olds.set(t, job);
+  const seen = () => !root.hidden && peek === mine && ui?.unlocked && top()?.view === "thread" && top().arg === i;
+  if (seen()) draw();
+  try {
+    const real = t.real && !t.begun;
+    const past = real ? await olderReal(mine, t, here, owner) : await olderMade(mine, t, here, owner);
+    if (!past.length) t[real ? "begun" : "top"] = true;
+    else {
+      if (t.lines[0] && !t.lines[0].day) t.lines[0].day = startOf(t, mine.data);
+      t.lines.unshift(...past);
+      if (!real) t.made = true;
+      // 눌러서 되살린 말은 자리 번호로 기억하므로 같이 민다.
+      if (peek === mine && ui) ui.opened = new Set([...ui.opened].map((id) => { const [, a, b] = /^(\d+):(\d+)$/.exec(id) ?? []; return Number(a) === i && b ? `${i}:${Number(b) + past.length}` : id; }));
+    }
+    olds.delete(t);
+    savePeek(mine);
+  } catch (e) {
+    if (!e.quiet) marinara.log.warn(e);
+    Object.assign(job, { busy: false, error: e.quiet ? "" : `예전 대화를 찾지 못했어요. ${e.message}` });
+  }
+  if (!seen()) return;
+  // 읽던 말이 그 자리에 있게 하고, 새로 붙은 말 끝이 조금 보이게 한다.
+  const was = scroller(), below = was.scrollHeight - was.scrollTop, tall = was.scrollHeight;
+  draw();
+  const now = scroller();
+  now.scrollTop = now.scrollHeight - below - (now.scrollHeight > tall + 60 ? 70 : 0);
+}
+/** 대화방 맨 위에 붙는 단추. 콘보방에 남은 말은 공짜로, 그보다 옛날은 AI가 지어낸다. */
+function olderButton(i) {
+  const t = peek.data.messages[i];
+  const job = olds.get(t);
+  const thing = isLetters() ? "편지" : "대화";
+  if (job?.busy) return h("p", { class: "pp-older-note", role: "status" }, `예전 ${thing}를 찾는 중…`);
+  if (t.top) return h("p", { class: "pp-older-note" }, `여기가 첫 ${thing}예요`);
+  if (!t.lines.length || t.lines.length >= OLDER_MAX) return null;
+  const free = t.real && !t.begun;
+  return h("div", { class: "pp-older" }, t.real && t.begun && !t.made && h("p", { class: "pp-older-note" }, "콘보방에서 나눈 대화는 여기까지예요"), job?.error && h("p", { class: "pp-older-note", role: "alert" }, job.error), h("button", { type: "button", class: "pp-older-btn", onclick: () => void pullOlder(peek, i, room, person) }, `이전 ${thing} 더 보기${free ? "" : " (AI 1번)"}`));
 }
 
 // ---------- 들키기 ----------

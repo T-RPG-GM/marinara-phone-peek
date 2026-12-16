@@ -1426,6 +1426,32 @@
   color: var(--sub) !important;
   font-size: 12px;
 }
+/* 대화방 맨 위의 예전 대화 단추 */
+.pp-older {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.pp-root .pp-older-btn {
+  padding: 9px 16px;
+  border-radius: 99px;
+  background: var(--you);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.pp-root .pp-older-note {
+  align-self: center;
+  margin: 4px 0 8px !important;
+  padding: 0;
+  background: none;
+  color: var(--sub) !important;
+  font-size: 12.5px;
+  text-align: center;
+}
 .pp-line {
   display: flex;
   align-items: flex-end;
@@ -3283,7 +3309,7 @@
 [data-device="folder"] .pp-app-name {
   font-size: 11.5px;
 }
-[data-device="folder"] :is(.pp-app, .pp-row, .pp-back, .pp-note-card, .pp-bubble, .pp-paint).pp-on {
+[data-device="folder"] :is(.pp-app, .pp-row, .pp-back, .pp-note-card, .pp-bubble, .pp-paint, .pp-older-btn).pp-on {
   background: color-mix(in srgb, var(--wall-color) 70%, #ffffff);
   color: #1d1f24;
 }
