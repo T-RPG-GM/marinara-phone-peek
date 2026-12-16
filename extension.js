@@ -6,7 +6,7 @@ const NON_CHAT_PROVIDERS = new Set(["image_generation", "video_generation", "aud
 const ASK_TIMEOUT = 330_000;
 const PROMPT_LIMIT = 30_500; // AI에게 한 번에 보내는 글의 최대 길이
 const MAX_OUTPUT = 32_000;
-const PICTURE_SIZE = [832, 1216];
+const SHAPES = { tall: [832, 1216], wide: [1216, 832], square: [1024, 1024] }; // 그림의 모양
 const THUMB = 320; // 서버가 만들어 주는 작은 그림의 폭
 const KEEP_PER_PERSON = 4;
 const KEEP_BYTES = 700_000;
@@ -323,7 +323,7 @@ async function loreOf(room, name, budget) {
 }
 
 /** 이 방과 이어진 방 갤러리의 삽화. 거의 모든 그림에 붙는 그림체 태그는 빼고 무엇을 그린 것인지만 남긴다. old는 전에 본 이 휴대폰의 앨범이다. */
-const UNFIT = /\b(nsfw|nude|nudity|naked|nipples?|topless|bottomless|sex|penis|pussy|vagina|anus|cum|ejaculation|hetero|fellatio|masturbation|erection|explicit|erotic|orgasm|bondage|underwear|lingerie|panties|gore)\b/i;
+const UNFIT = /\b(nsfw|nude|nudity|naked|nipples?|topless|bottomless|sex|penis|pussy|vagina|anus|cum|ejaculation|hetero|fellatio|masturbation|erection|explicit|erotic|orgasm|bondage|underwear|lingerie|panties|boxers|boxer shorts|briefs|bra|thong|gore)\b/i;
 async function picturesOf(chatIds, old = [], skip = []) {
   const kept = new Map(old.filter((p) => p.img && !p.trash && !p.chat).slice(0, 10).map((p) => [p.img, p]));
   const out = new Set([...skip, ...old.filter((p) => p.trash).map((p) => p.img)]);
@@ -573,8 +573,8 @@ function convoText(convo, here, budget) {
 }
 
 // ---------- AI에게 부탁할 글 ----------
-const DRAW_RULES = `- draw: for the wallpaper and every photo without pic, 10 to 18 English Danbooru-style tags for an image generator: how many people (1boy, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw: whoever took it is not in it, except in a selfie (selfie, outstretched arm, looking at viewer). Leave the hair, eyes and usual clothes of the two leads out of it; name clothes only when they differ from usual, and describe anyone else who is seen. Everyone is fully dressed; nothing sexual or gory.
-- who: which of "owner" and "lead" are seen in it.`;
+const DRAW_RULES = `- draw: for the wallpaper and every photo without pic, 8 to 14 English Danbooru-style tags for an image generator: how many people (1boy, 2boys, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw and shows exactly what the caption says: whoever took it is not in it, except in a selfie or when the other one touches or leans on them. Leave the hair, eyes and usual clothes of the two leads out of it; name clothes only when they differ from usual, and describe anyone else who is seen. Everyone is fully dressed; nothing sexual or gory.
+- who: which of "owner" and "lead" have any part of their body in it. The lead asleep on the owner's shoulder is both, even in a secret picture.`;
 const ALBUM_RULES = `- About half are the owner's OWN camera roll: 8 to 10 pictures from a life of their own without the lead, always there, whatever the tie and however many pictures REAL CHATS has. Pick what THIS person would stop to shoot: a mirror shot or selfie, work and tools, a meal alone, a street or sky, a pet, friends or family, a thing they might buy, a document or label kept for later, a blurred accident. Some come from places in the story. kind "own"; "" for a screenshot or a picture someone else sent.
 - The other half follows the tie: lovers 8 to 10 that touch the lead, of five or more kinds; someone pining mostly "got", "secret" and "show"; friends and family a few; work or enemies dry proof; strangers none, so all of it is their own life. After a break-up the same ones, older, thinned out or in the trash. They come from different moments of the story and the chats.
 - kind is how it got there. "own": the owner took it for themself. "got": the lead sent it and it was saved (their selfie, their lunch). "sent": the owner sent it to the lead. "together": both are in it. "of": the owner took the lead. "secret": taken without the lead noticing (dozing on a bus, a back in the rain). "show": taken only to show the lead. "by": the lead took it on this phone, maybe unknown to the owner (a selfie left behind, the owner asleep at a desk). Pictures sent in REAL CHATS are added by the app on top of these: leave them out, and never write fewer because of them.
@@ -706,6 +706,32 @@ ${DRAW_RULES}
 - caption: the owner's own words, saying plainly what is in the picture, under 25 characters.
 - Leave out empty strings and empty lists.`;
 const cardText = (room, p, max) => [p?.card?.description, p?.card?.personality && `Personality: ${p.card.personality}`].filter(Boolean).join("\n").replace(/\{\{char\}\}/gi, p?.name ?? "").replace(/\{\{user\}\}/gi, room.me.name).slice(0, max);
+const SHOTS = `You direct the pictures on ONE character's private phone: each one becomes an exact order for an anime image generator that reads Danbooru tags. Return one JSON object on one line and nothing else: {"shots":[{"n":1,"shape":"tall","scene":"","owner":{"does":"","wears":"","at":[0.5,0.5]},"lead":{"does":"","wears":"","at":[0.5,0.5]}}]}
+
+- One entry for every number in PICTURES, n copied, in that order. The caption and HOW IT GOT THERE decide what is in it. DRAFT is only a rough idea: where it disagrees with the caption or leaves someone out, it is wrong.
+- Imagine the photo first: who holds the phone, how far away, from which side, what fits in the frame, what each body is doing. Then write only what that frame shows. Someone who sees nothing but the picture should come up with the same caption.
+- owner, lead: an entry for each of the two who has any part of the body in the frame, also when only a neck, a shoulder or a hand shows. Leave the key out when that person is not in it. "Dozed off on my shoulder" has both, taken at arm's length by the one who is awake. Food, rooms, things, streets and screens have neither, and scene starts with "no humans".
+- does: 4 to 10 tags for that one body: pose, what head, arms and hands do, where the eyes go, expression. When the two touch, both entries say how, with source#, target# or mutual# (source#leaning on, target#leaning on, mutual#hug). Someone asleep: sleeping, closed eyes, and how they lie or lean. Only partly seen: "head out of frame", "from behind", "out of frame".
+- wears: tags for the clothes that show in this frame at that moment. The usual clothes only if the moment fits them; in bed, at home, off duty or years ago it is something else, always fully dressed. Nothing below the waist unless it is in the frame.
+- at: the middle of that person, x from 0 left to 1 right, y from 0 top to 1 bottom. Bodies that touch are close together.
+- scene: 8 to 16 tags for the picture as a whole: how many people, shot size (close-up, upper body, cowboy shot, full body), camera (selfie, outstretched arm, pov, from above, from side, dutch angle, blurry, flash), place, things, light, time of day. A close or secret moment is a close-up or upper body, never full body. Anyone else in it is described here by age, hair and clothes.
+- Never write the names, hair, eyes or build of owner and lead. The app adds them.
+- shape: "wide" for people lying down, groups, tables and landscapes, "tall" for one person, someone standing, a mirror, "square" for a thing from close by or two faces side by side.
+- Everyone is fully dressed. Nothing sexual or gory. A child only appears in plain everyday pictures.`;
+const HOW = { own: "taken by the owner, for themself", got: "sent by the lead", sent: "taken by the owner, sent to the lead", together: "both are in it", of: "the owner took it of the lead", secret: "the owner took it without the lead noticing", show: "taken by the owner to show the lead", by: "the lead took it on this phone" };
+function shotPrompt({ mine, base, cards, bodies, items, log, memory }) {
+  const { data } = mine;
+  const about = (who, i, w) => [`${who}`, looksText(i ? "THE LEAD" : "THE OWNER", bodies[i]) || (data.looks[w] ? `LOOKS: ${data.looks[w]}` : str(cards[i]?.description, 1200))].join("\n");
+  return [
+    about(`THE OWNER OF THE PHONE: ${mine.name}`, 0, "owner"),
+    about(`THE LEAD: ${base.me.name}`, 1, "lead"),
+    `BETWEEN THEM: ${data.tie.now || "see LOG"}`,
+    `NOW: ${data.status.date} ${data.status.time}${data.device.model === "letters" ? ". A world without phones: every picture is a small drawing made by hand, not a photo" : ""}`,
+    memory ? `MEMORY:\n${memory}` : "",
+    log ? `LOG of the story, oldest first:\n${log}` : "",
+    `PICTURES:\n${items.map((p, k) => `${k + 1}. ${p === data.device.wallpaper ? `the wallpaper: ${p.why}` : `"${p.caption}"${p.tr ? ` (${p.tr})` : ""}`}${p.kind ? ` | HOW IT GOT THERE: ${HOW[p.kind]}` : ""}${p.time ? ` | WHEN: ${p.time}` : ""} | DRAFT: ${p.draw}`).join("\n")}`,
+  ].filter(Boolean).join("\n\n");
+}
 function albumPrompt({ room, person, data, log, memory, lore, pictures, want }) {
   const typed = data.messages.flatMap((t) => t.lines.filter((l) => l.me && l.text && !l.sly).slice(-3).map((l) => l.text)).slice(0, 8);
   const lead = data.messages.find((t) => t.lead);
@@ -1061,7 +1087,7 @@ function cleanPhone(raw, forced, pictures, convos = [], me = "") {
 
 let running = null;
 const runs = new Set();
-async function ask(connectionId, user, { system = SYSTEM, max = MAX_OUTPUT, side = false } = {}) {
+async function ask(connectionId, user, { system = SYSTEM, max = MAX_OUTPUT, side = false, signal } = {}) {
   const runId = `phone-${uid()}`;
   const controller = new AbortController();
   const run = { stopped: false, late: false };
@@ -1071,6 +1097,7 @@ async function ask(connectionId, user, { system = SYSTEM, max = MAX_OUTPUT, side
     void api("/generate/raw/abort", { method: "POST", body: JSON.stringify({ runId }) }).catch(() => {});
   };
   runs.add(run);
+  signal?.addEventListener("abort", run.stop, { once: true });
   if (!side) running = run;
   const timer = marinara.setTimeout(() => {
     run.late = true;
@@ -1156,8 +1183,7 @@ const keepPeek = (peek) =>
 // ---------- 그림 뽑기 ----------
 const joinTags = (...parts) => parts.map((p) => str(p, 4000).replace(/^[,\s]+|[,\s]+$/g, "")).filter(Boolean).join(", ");
 const PAINT_NAME = "phone-peek";
-function paintBody(art, prompt, cast) {
-  const [width, height] = PICTURE_SIZE;
+function paintBody(art, prompt, cast, [width, height] = SHAPES.tall) {
   // 인물 칸이 따로 없는 그림 AI에는 한 글로 보낸다. 둘이면 태그가 섞이지 않게 줄을 나눈다.
   const inline = art.separate !== false || !cast.length ? "" : cast.length === 1 ? `, ${cast[0].prompt}` : cast.map((c) => `\n${c.name}'s Appearance: ${c.prompt}`).join("");
   const full = joinTags(art.positive, prompt) + inline;
@@ -1183,10 +1209,10 @@ const WEAR = /\b(clothes|clothing|outfit|shirt|t-shirt|blouse|suit|jacket|coat|b
 const tagList = (tags) => tags.split(",").map((t) => t.trim()).filter(Boolean);
 const LOOKS = `You turn written descriptions of characters into image tags. Return one JSON object on one line and nothing else: {"owner":"","lead":""}
 - Each value is one line of Danbooru-style tags: lowercase English, comma separated. Start with 1boy, 1girl or 1other, then age, build, hair (length, style, colour), eyes, skin, face, marks, then the clothes they usually wear.
-- Put in every visible trait the description states, 12 to 30 tags. Never guess, never change a colour or a length, never add what it does not say. Leave out personality, actions, places and anything sexual.
+- Put in every visible trait the description states, 12 to 30 tags. Never guess, never change a colour or a length, never add what it does not say. Leave out personality, actions, places, underwear and anything sexual.
 - Leave a value empty when there is nothing about that person.`;
 /** 카드의 외모 글이 태그에 아직 안 담겼으면(옛 휴대폰이거나 카드를 고쳤으면) AI에게 한 번만 옮겨 받아 둔다. */
-async function refreshLooks(mine, here, cards, bodies, need) {
+async function refreshLooks(mine, here, cards, bodies, need, signal) {
   const { looks } = mine.data;
   const from = bodies.map((b) => hash(b.prose));
   const about = cards.map((c, i) => bodies[i].prose || (looks[WHO[i]] ? "" : str(c?.description, 2500)));
@@ -1194,7 +1220,7 @@ async function refreshLooks(mine, here, cards, bodies, need) {
   if (!stale) return;
   const connectionId = writerId(here);
   if (!connectionId) throw new Error("생김새를 읽을 AI 연결이 없어요");
-  const raw = obj(parseLoose(await ask(connectionId, WHO.map((w, i) => `${w.toUpperCase()}:\n${about[i] || "(nothing)"}`).join("\n\n"), { system: LOOKS, max: 6000, side: true })));
+  const raw = obj(parseLoose(await ask(connectionId, WHO.map((w, i) => `${w.toUpperCase()}:\n${about[i] || "(nothing)"}`).join("\n\n"), { system: LOOKS, max: 6000, side: true, signal })));
   for (const w of WHO) looks[w] = decent(raw[w]) || looks[w];
   looks.from = from;
   void savePeek(mine);
@@ -1202,57 +1228,95 @@ async function refreshLooks(mine, here, cards, bodies, need) {
 const WHO = ["owner", "lead"];
 /** 로라 이름 하나만 적어 둔 태그로는 생김새를 알 수 없다. */
 const enough = (tags) => tagList(tags).length >= 5;
-/** 사진에 보이는 두 사람. AI가 빠뜨렸으면 사진의 갈래로 안다. */
-function seenIn(item) {
-  if (/\bno humans\b/i.test(item.draw)) return [];
-  if (item.who.length || !/\b(\d\s?\+?(boy|girl|other)s?|solo|couple|selfie|man|woman|person)\b/i.test(item.draw)) return item.who;
-  if (item.kind === "together") return WHO;
-  if (["of", "secret"].includes(item.kind)) return ["lead"];
-  return /\bselfie\b/i.test(item.draw) ? { own: ["owner"], sent: ["owner"], show: ["owner"], got: ["lead"], by: ["lead"] }[item.kind] ?? [] : [];
+/** 사진 설명을 그림 주문으로 바꾼다. 누가 어디까지 보이는지, 무엇을 하는지, 그때 무엇을 입었는지가 여기서 정해진다. 한 번 부를 때 아직 안 정한 사진을 모두 받아 둔다. */
+async function planShots(mine, here, base, cards, bodies, item, signal) {
+  const { data } = mine, wall = data.device.wallpaper;
+  const connectionId = writerId(here);
+  if (!connectionId) throw new Error("사진 장면을 정할 AI 연결이 없어요");
+  const items = [item, ...[wall, ...data.photos].filter((p) => p !== item && p.draw && !p.shot && (!p.img || p.made))].slice(0, 26);
+  const log = base.talk ? "" : await recentLog(base, 6000).catch(() => "");
+  const raw = obj(parseLoose(await ask(connectionId, shotPrompt({ mine, base, cards, bodies, items, log, memory: memoryOf(base, mine.name).slice(0, 1800) }), { system: SHOTS, max: 14_000, side: true, signal })));
+  for (const x of list(raw.shots, 40).map(obj)) {
+    const p = items[Number(x.n) - 1], scene = decent(x.scene, 500);
+    if (!p || !scene) continue;
+    const empty = /\bno humans\b/i.test(scene);
+    const part = (w) => {
+      const { does, wears, at } = obj(x[w]);
+      return !empty && str(does) ? { does: decent(does, 300), wears: decent(wears, 240), at: [0, 1].map((k) => clamp(Number(list(at, 2)[k] ?? 0.5) || 0.5, 0.1, 0.9)) } : null;
+    };
+    p.shot = { shape: p === wall ? "tall" : oneOf(x.shape, Object.keys(SHAPES), "tall"), scene, owner: part("owner"), lead: part("lead") };
+    // 둘이 찍은 사진인데 한 사람이 빠져 왔으면 채운다.
+    if (p.kind === "together" && !empty) WHO.forEach((w, i) => (p.shot[w] ??= { does: "", wears: "", at: [p.shot[WHO[1 - i]]?.at[0] > 0.5 ? 0.3 : 0.7, 0.5] }));
+  }
+  if (!item.shot) throw new Error("AI가 사진 장면을 보내지 않았어요");
+  void savePeek(mine);
+  showPaint(mine);
 }
-const HEADS = /^(\d+)\+?\s*(boy|girl|other)s?$/i;
+const HEADS = /^(\d+)\+?\s*(boy|girl|other|male|female|man|woman|men|women)s?$/i;
+/** 사람 수 태그가 말하는 성별. 1male처럼 적은 것도 알아본다. */
+const sexOf = (tag) => {
+  const x = HEADS.exec(tag)?.[2]?.toLowerCase();
+  return x && ({ male: "boy", man: "boy", men: "boy", female: "girl", woman: "girl", women: "girl" }[x] ?? x);
+};
 const LOOK = /\b(black|white|grey|gray|silver|brown|blonde?|red|orange|pink|purple|blue|green|yellow|golden|amber|dark|light|long|short|medium|curly|wavy|straight)\b.*\b(hair|eyes)\b/i;
+const COLORS = /\b(black|white|gr[ae]y|silver|brown|blonde?|red|orange|pink|purple|blue|green|yellow|golden|amber)\b/gi;
+/** 카드에 적힌 자세, 구도, 배경. 사진마다 다르므로 사진 글을 따른다. */
+const POSE = /^(solo|standing|sitting|lying|full body|upper body|lower body|cowboy shot|portrait|close-up|looking at viewer|facing viewer|from (front|side|behind|above|below)|crossed arms|arms crossed|hands? in pockets?|.*\bbackground|character sheet|reference sheet|multiple views)$/i;
+const UNSEEN = /\b(closed eyes|eyes closed|sleeping|asleep|from behind|facing away|(head|face) out of frame)\b/i;
+const LOWER = /\b(pants|trousers|slacks|jeans|shorts|skirt|boots|shoes|sneakers|heels|socks|stockings)\b/i;
 /** 두 사람만 있는 사진이면 사람 수와 성별을 카드에 맞추고, 사진 글에 끼어든 머리·눈 색을 뺀다. */
-function sceneTags(draw, cast) {
-  const tags = tagList(draw);
-  const heads = tags.reduce((n, t) => n + Number(HEADS.exec(t)?.[1] ?? 0), 0);
-  const sexes = cast.map((c) => tagList(c.prompt).map((t) => HEADS.exec(t)?.[2]?.toLowerCase()).find(Boolean));
-  if (!cast.length || heads > cast.length || sexes.some((x) => !x) || /\b(people|group|crowd|multiple|friends|family)\b/i.test(draw)) return draw;
+function sceneTags(scene, cast) {
+  const tags = tagList(scene);
+  // 2boys와 1boy를 같이 적기도 하므로 성별마다 큰 수만 센다.
+  const heads = ["boy", "girl", "other"].reduce((n, x) => n + Math.max(0, ...tags.filter((t) => sexOf(t) === x).map((t) => Number(HEADS.exec(t)[1]))), 0);
+  const sexes = cast.map((c) => tagList(c.prompt).map(sexOf).find(Boolean));
+  if (!cast.length || heads > cast.length || sexes.some((x) => !x) || /\b(people|group|crowd|multiple|friends|family)\b/i.test(scene)) return scene;
   const count = ["boy", "girl", "other"].map((x) => [x, sexes.filter((y) => y === x).length]).filter(([, n]) => n).map(([x, n]) => `${n}${x}${n > 1 ? "s" : ""}`);
-  return [...count, ...tags.filter((t) => !HEADS.test(t) && !LOOK.test(t))].join(", ");
+  return [...count, ...(cast.length === 1 ? ["solo"] : []), ...tags.filter((t) => !HEADS.test(t) && !LOOK.test(t) && !/^solo$/i.test(t))].join(", ");
 }
-/** 한 사람의 그림 태그. 카드의 이미지 태그는 적힌 그대로 쓰고, 옷이 없으면 평소 옷만 보탠다. 사진에 옷이 따로 적혀 있으면 평소 옷은 뺀다. */
-function bodyTags(tags, looks, dressed) {
-  const own = tagList(decent(tags, 1500)), read = tagList(looks);
-  const worn = read.filter((t) => WEAR.test(t)), plain = read.filter((t) => !WEAR.test(t));
-  const body = enough(tags) ? own : [...own, ...plain.filter((t) => !own.includes(t))];
-  const start = body.some((t) => HEADS.test(t)) ? [] : plain.filter((t) => HEADS.test(t)).slice(0, 1);
-  return [...start, ...body, ...(dressed || own.some((t) => WEAR.test(t)) ? [] : worn)].join(", ");
+/** 한 사람의 그림 태그. 하는 일은 사진에서, 생김새는 카드에서 온다. 감은 눈이나 안 보이는 얼굴에는 눈 태그를, 가까이 찍은 사진에는 바지와 신발을 빼야 그 장면대로 나온다. */
+function bodyTags(tags, looks, part, scene) {
+  const own = tagList(decent(tags, 1500)), read = tagList(decent(looks));
+  const sex = [...own, ...read].map(sexOf).find(Boolean);
+  const body = [...own, ...(enough(tags) ? [] : read.filter((t) => !own.includes(t)))].filter((t) => !WEAR.test(t) && !HEADS.test(t) && !POSE.test(t) && !(UNSEEN.test(part.does) && /\b(eyes?|eyelashes)\b/i.test(t)));
+  const near = /\b(close-up|upper body|portrait|selfie|face)\b/i.test(scene) && !/\bfull body\b/i.test(scene);
+  const usual = own.some((t) => WEAR.test(t)) ? own : read;
+  const worn = (part.wears ? tagList(part.wears) : usual.filter((t) => WEAR.test(t))).filter((t) => !near || !LOWER.test(t));
+  return [...(sex ? [`1${sex}`] : []), ...tagList(part.does).filter((t) => !HEADS.test(t)), ...body, ...worn].join(", ");
 }
-async function castOf(here, mine, item) {
-  const seen = seenIn(item);
+/** 머리와 눈의 색. 둘이 나오는 그림에서 서로의 색이 옮지 않게 상대의 색을 빼 달라고 적는다. */
+const huesOf = (prompt) => tagList(prompt).filter((t) => !t.startsWith("-")).flatMap((t) => {
+  const part = /\b(hair|eyes)\b/i.exec(t)?.[1].toLowerCase();
+  return part ? [...t.matchAll(COLORS)].map((m) => `${m[0].toLowerCase()} ${part}`) : [];
+});
+async function castOf(here, mine, item, signal) {
+  const base = await storyOf(here, mine.key, mine.name);
+  const cards = [here.people.find((p) => p.key === mine.key)?.card ?? null, base.me.card];
+  const bodies = cards.map((c) => bodyOf(c, here.chatId, base.chatId));
+  if (!item.shot) await planShots(mine, here, base, cards, bodies, item, signal);
+  const { shot } = item;
+  const seen = WHO.filter((w) => shot[w]);
   if (!seen.length) return [];
-  const tale = here.talk && !here.personaId && !here.as ? chooseStory(here, mine.key, mine.name) : null;
-  const story = tale && (await readRoom(tale.id, here.convos).catch(() => null));
-  const me = story?.me ?? here.me;
-  const cards = [here.people.find((p) => p.key === mine.key)?.card ?? null, me.card];
-  const bodies = cards.map((c) => bodyOf(c, here.chatId, story?.chatId));
-  await refreshLooks(mine, here, cards, bodies, seen);
-  const dressed = seen.length === 1 && WEAR.test(item.draw);
-  const cast = seen.map((w) => ({ name: w === "owner" ? mine.name : me.name, prompt: bodyTags(bodies[WHO.indexOf(w)].tags, mine.data.looks[w], dressed) })).filter((c) => c.prompt);
-  return cast.map((c, i) => ({ ...c, position: { x: cast.length > 1 ? 0.3 + i * 0.4 : 0.5, y: 0.5 } }));
+  signal.throwIfAborted();
+  await refreshLooks(mine, here, cards, bodies, seen, signal);
+  const looks = WHO.map((w, i) => (enough(bodies[i].tags) ? bodies[i].tags : `${bodies[i].tags}, ${mine.data.looks[w]}`));
+  return seen.map((w) => {
+    const i = WHO.indexOf(w), mineHues = huesOf(looks[i]);
+    const others = seen.length > 1 ? [...new Set(huesOf(looks[1 - i]))].filter((x) => !mineHues.includes(x)) : [];
+    return { name: i ? base.me.name : mine.name, prompt: bodyTags(bodies[i].tags, mine.data.looks[w], shot[w], shot.scene), negativePrompt: others.join(", "), position: { x: shot[w].at[0], y: shot[w].at[1] } };
+  });
 }
 async function drawPicture(here, mine, item, signal) {
-  const cast = await castOf(here, mine, item);
+  const cast = await castOf(here, mine, item, signal);
   signal.throwIfAborted();
   const art = await artOf(here);
-  const scene = sceneTags(item.draw, cast);
-  const body = paintBody(art, scene, cast);
+  const scene = sceneTags(item.shot.scene, cast), size = SHAPES[item.shot.shape];
+  const body = paintBody(art, scene, cast, size);
   const res = await api("/characters/avatar-generation", { method: "POST", signal, body: JSON.stringify(body) });
   const [, type, data] = /^data:(image\/[\w.+-]+);base64,(.+)$/s.exec(String(res?.image ?? "")) ?? [];
   if (!data) throw new Error("그림이 아닌 답이 왔어요");
   const form = new FormData();
-  for (const [k, v] of Object.entries({ prompt: joinTags(scene, ...cast.map((c) => c.prompt)), provider: res.provider ?? "", model: res.model ?? "", width: res.width ?? PICTURE_SIZE[0], height: res.height ?? PICTURE_SIZE[1] })) form.append(k, String(v));
+  for (const [k, v] of Object.entries({ prompt: joinTags(scene, ...cast.map((c) => c.prompt)), provider: res.provider ?? "", model: res.model ?? "", width: res.width ?? size[0], height: res.height ?? size[1] })) form.append(k, String(v));
   form.append("file", new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }), `phone.${{ "image/jpeg": "jpg", "image/webp": "webp" }[type] ?? "png"}`);
   const saved = await api(`/gallery/${encodeURIComponent(here.chatId)}/upload`, { method: "POST", body: form });
   return picture(saved?.url);
@@ -1300,7 +1364,7 @@ function paintButton(items, label) {
   const todo = items.filter((x) => x.draw);
   if (!todo.length) return null;
   const busy = painting && todo.includes(painting.item);
-  return h("button", { type: "button", class: "pp-paint", disabled: Boolean(painting) && !busy, onclick: () => (busy ? painting.stop() : void paint(todo)) }, busy ? `그리는 중… 눌러서 그만두기${painting.left > 1 ? ` (${painting.left}장 남음)` : ""}` : label);
+  return h("button", { type: "button", class: "pp-paint", disabled: Boolean(painting) && !busy, onclick: () => (busy ? painting.stop() : void paint(todo)) }, busy ? `${painting.item.shot ? "그리는" : "장면을 정하는"} 중… 눌러서 그만두기${painting.left > 1 ? ` (${painting.left}장 남음)` : ""}` : label);
 }
 
 /** 콘보방에서 열었으면 설정, 기억, 롤플 글은 이어진 롤플방 것을 본다. */
@@ -1687,7 +1751,7 @@ function showStart(message = "") {
       h("h3", {}, "기종"), models,
       writerBox(),
       h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paint, onchange: (e) => { settings.paint = e.target.checked; saveSettings(); } }), h("span", {}, "관계에 맞는 배경화면을 그림으로 뽑기", h("small", {}, "방에 정해 둔 삽화 연결로 새 그림을 한 장 그려요. 어울리는 삽화가 이미 있으면 그걸 써요."))),
-      h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paintShots, onchange: (e) => { settings.paintShots = e.target.checked; saveSettings(); } }), h("span", {}, "앨범 사진도 열어 볼 때 그림으로 뽑기", h("small", {}, "사진을 누르면 그 한 장만 삽화 연결로 그려요. 이미 있는 삽화와 콘보방에서 주고받은 사진은 그대로 나와요."))),
+      h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paintShots, onchange: (e) => { settings.paintShots = e.target.checked; saveSettings(); } }), h("span", {}, "앨범 사진도 열어 볼 때 그림으로 뽑기", h("small", {}, "사진을 누르면 그 한 장만 삽화 연결로 그려요. 휴대폰마다 처음 한 번은 장면을 정하려고 글 AI도 불러요. 이미 있는 삽화와 콘보방에서 주고받은 사진은 그대로 나와요."))),
       ...(text ? [h("p", { class: "pp-error", role: "alert" }, text)] : []),
       h("button", { type: "button", class: "pp-go", onclick: () => void makePhone() }, "몰래 집어 들기"),
       h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 앨범 사진이 모자라게 오면 한 번 더 불러서 채워요. 대화방 맨 위에서 이전 대화를 더 볼 때도 한 번 불러요. 전에 본 휴대폰은 다시 봐도 무료예요."),
