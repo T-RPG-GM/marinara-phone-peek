@@ -236,6 +236,18 @@ const cssUrl = (path) => `url("${new URL(path, location.href).href.replace(/["\\
 const thumb = (url) => (/^\/api\/(gallery|avatars)\/file\//.test(url) && !/[?&]w=/.test(url) ? `${url}${url.includes("?") ? "&" : "?"}w=${THUMB}` : url);
 const picture = (path) => (typeof path === "string" && /^(\/(?!\/)|https?:\/\/|data:image\/)/.test(path) ? path : "");
 
+/** 카드의 외모 칸. 마리나라의 삽화처럼 켜 둔 이미지 태그가 먼저이고, 이 방에서만 쓰는 외모가 있으면 그것을 본다. 캐릭터는 extensions에, 페르소나는 겉에 적혀 있다. */
+function bodyOf(card, ...chatIds) {
+  const bag = { ...obj(card), ...obj(obj(card).extensions) };
+  const others = list(typeof bag.cardFieldAlternatives === "string" ? cardOf({ data: bag.cardFieldAlternatives }) : bag.cardFieldAlternatives, 200);
+  const here = others.find((x) => x?.field === "appearance" && list(x.chatIds, 1000).some((id) => chatIds.includes(id)));
+  const from = here ? { ...here, appearance: here.value } : bag;
+  const clean = (v, max) => str(str(v, 8000).replace(/\{\{\/\/[\s\S]*?\}\}/g, "").replace(/\{\{(char|user)\}\}/gi, str(bag.name, 60)), max);
+  return { prose: clean(from.appearance, 2500), tags: String(from.imageAppearanceEnabled) === "true" ? clean(from.imageAppearance, 1500).replace(/\s*\n+\s*/g, ", ") : "" };
+}
+const looksText = (who, body, scale = 1) =>
+  [body.prose && `LOOKS OF ${who}: ${body.prose.slice(0, 1200 * scale)}`, body.tags && `IMAGE TAGS OF ${who}: ${body.tags.slice(0, 600)}`].filter(Boolean).join("\n");
+
 /** 카드가 없는 NPC. 트래커와 기억 서재에 이름이 나온 사람들이다. */
 function npcsIn(state, memo, known) {
   const around = list(state?.presentCharacters, 30);
@@ -250,7 +262,7 @@ async function readRoom(chatId, convos) {
   const others = [api(`${path}/game-state`).catch(() => null), api(`/memory-module${path}/scenes`).catch(() => null), convos ?? readConvos()];
   const chat = await api(path);
   const one = (id, at = "") => api(`/characters/${at}${encodeURIComponent(id)}`).catch(() => null);
-  const [cast, mine, state, store, found] = await Promise.all([Promise.all(idList(chat.characterIds).slice(0, 12).map(async (id) => [id, await one(id)])), chat.personaId ? one(chat.personaId, "personas/") : null, ...others]);
+  const [cast, mine, state, store, found] = await Promise.all([Promise.all(idList(chat.characterIds).slice(0, 12).map(async (id) => [id, await one(id)])), chat.personaCharacterId ? one(chat.personaCharacterId) : chat.personaId ? one(chat.personaId, "personas/") : null, ...others]);
   const people = cast.map(([key, record]) => ({ key, name: cardOf(record)?.name, card: cardOf(record), avatar: picture(record?.avatarPath) })).filter((p) => p.name);
   const self = cardOf(mine);
   const myName = self?.name || mine?.name;
@@ -561,7 +573,7 @@ function convoText(convo, here, budget) {
 }
 
 // ---------- AI에게 부탁할 글 ----------
-const DRAW_RULES = `- draw: for the wallpaper and every photo without pic, 10 to 18 English Danbooru-style tags for an image generator: how many people (1boy, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw: whoever took it is not in it, except in a selfie (selfie, outstretched arm, looking at viewer). Leave hair, eyes and usual clothes out of it. Everyone is fully dressed; nothing sexual or gory.
+const DRAW_RULES = `- draw: for the wallpaper and every photo without pic, 10 to 18 English Danbooru-style tags for an image generator: how many people (1boy, 1girl, no humans), what is seen, framing, light, place, era. It is what the lens saw: whoever took it is not in it, except in a selfie (selfie, outstretched arm, looking at viewer). Leave the hair, eyes and usual clothes of the two leads out of it; name clothes only when they differ from usual, and describe anyone else who is seen. Everyone is fully dressed; nothing sexual or gory.
 - who: which of "owner" and "lead" are seen in it.`;
 const ALBUM_RULES = `- About half are the owner's OWN camera roll: 8 to 10 pictures from a life of their own without the lead, always there, whatever the tie and however many pictures REAL CHATS has. Pick what THIS person would stop to shoot: a mirror shot or selfie, work and tools, a meal alone, a street or sky, a pet, friends or family, a thing they might buy, a document or label kept for later, a blurred accident. Some come from places in the story. kind "own"; "" for a screenshot or a picture someone else sent.
 - The other half follows the tie: lovers 8 to 10 that touch the lead, of five or more kinds; someone pining mostly "got", "secret" and "show"; friends and family a few; work or enemies dry proof; strangers none, so all of it is their own life. After a break-up the same ones, older, thinned out or in the trash. They come from different moments of the story and the chats.
@@ -617,7 +629,7 @@ The pictures
 - The wallpaper shows the tie. Dating or married: a photo of the two together, who ["owner","lead"]: a selfie side by side (couple, heads together) or a snapshot someone took, at a place or moment from the log; a shy owner may use the lead alone, from behind, with hide:true. Pining: the lead, or something only the owner would understand, with hide:true, which keeps the lock screen plain. Just fought: still the old photo, or freshly changed to something empty. Broken up: something empty. Friends, family, teammates: a group or everyday snapshot if this person is the type. Anyone else: nothing of the lead, only the owner's taste. wallpaper.why gives the reason in one short Korean sentence.
 - pic: PICTURES lists images that already exist. Give the id of every one that could really be on this phone, for the wallpaper or up to 8 photos, each once; never one this person could not have. Those marked IN ALBUM are on it already: keep them as they are, or with trash:true if the owner would have deleted them by now.
 ${DRAW_RULES}
-- looks.owner and looks.lead: 10 to 20 English tags each for hair, eyes, build, age and usual clothes, starting with 1boy or 1girl, from the card or PICTURES.
+- looks.owner and looks.lead: 12 to 24 English tags each, starting with 1boy or 1girl, then age, build, hair (length, style, colour), eyes, skin, marks and usual clothes. LOOKS OF and IMAGE TAGS OF decide: turn every trait they state into a tag and never contradict one. Only where they are missing use the card, the log, then PICTURES.
 
 The album
 - photos: 16 to 20, one or two of them trash:true. Never skip or shorten this list.
@@ -705,6 +717,7 @@ function albumPrompt({ room, person, data, log, memory, lore, pictures, want }) 
     cardText(room, room.me, 800),
     memory ? `MEMORY:\n${memory}` : "",
     `NOW: ${data.status.date} ${data.status.time}`,
+    data.looks.owner || data.looks.lead ? `SEEN IN PICTURES: owner is ${str(data.looks.owner, 120) || "see above"}; lead is ${str(data.looks.lead, 120) || "see above"}` : "",
     `PHONE: ${deviceLabel(data.device.model)}${data.device.model === "letters" ? " (a world without phones: photos are small sketches)" : ""}`,
     `LANGUAGE of captions: ${settings.language === "ko" ? "Korean" : "the one this person types in below. When that is not Korean, give every photo \"tr\" too, a natural Korean translation of its caption"}. Folder names are in Korean.`,
     typed.length ? `HOW THEY TYPE:\n${typed.join("\n")}` : "",
@@ -760,10 +773,12 @@ function buildPrompt({ room, person, log, memory, lore, scene, pictures, convos,
     pictures.length ? `PICTURES:\n${pictures.slice(0, scale < 1 ? 10 : 16).map((p) => `${p.id}: ${p.about}`).join("\n")}` : "",
     setup ? `SETUP LAST TIME: ${JSON.stringify(setup)}. Keep what still fits; change a setting only where what has happened since would make this person change it.` : "",
     card ? `CARD:\n${card}` : "",
+    looksText(person.name, bodyOf(person.card, room.chatId), scale),
     lore ? `LOREBOOK:\n${fill(lore).slice(0, 5000 * scale)}` : "",
     scene ? `SCENE NOW:\n${scene}` : "",
     world ? `WORLD:\n${world}` : "",
     me ? `ABOUT ${room.me.name}:\n${me}` : "",
+    looksText(room.me.name, bodyOf(room.me.card, room.chatId), scale),
     memory ? `MEMORY:\n${memory.slice(0, 2600 * scale)}` : "",
     earlier ? `EARLIER STORY, oldest first (another room of the same two, before or beside the LOG):\n${earlier.slice(-3000 * scale)}` : "",
     sly?.length ? `SENT BEHIND THE OWNER'S BACK (last time someone held this phone and wrote as the owner; by now the owner may have found the lines, or been asked about them. Let it show where it fits: a puzzled thread, a new pin, a changed setting, a note):\n${slyText(sly).slice(0, 900)}` : "",
@@ -839,9 +854,9 @@ const cleanTone = (v, seed) => {
   return [hex(Array.isArray(v) ? v[0] : v, base)];
 };
 /** 그림에 넣기 어려운 태그만 뺀다. */
-const decent = (tags) => str(tags, 500).split(",").filter((t) => !UNFIT.test(t)).join(",");
+const decent = (tags, max = 700) => str(tags, max).split(",").filter((t) => !UNFIT.test(t)).join(",");
 const cleanPicture = (raw, pictures) => {
-  const who = ["owner", "lead"].filter((w) => list(raw.who, 4).includes(w));
+  const who = /\bno humans\b/i.test(String(raw.draw ?? "")) ? [] : ["owner", "lead"].filter((w) => list(raw.who, 4).includes(w));
   return { img: pictures.find((p) => p.id === raw.pic)?.url ?? "", draw: UNFIT.test(String(raw.draw ?? "")) ? "" : str(raw.draw, 600), who, scene: who.length === 1 ? { owner: "me", lead: "you" }[who[0]] : "" };
 };
 function cleanDevice(raw, forced, pictures) {
@@ -1109,12 +1124,14 @@ const joinTags = (...parts) => parts.map((p) => str(p, 4000).replace(/^[,\s]+|[,
 const PAINT_NAME = "phone-peek";
 function paintBody(art, prompt, cast) {
   const [width, height] = PICTURE_SIZE;
-  const inline = art.separate === false ? cast.map((c) => c.prompt) : [];
-  const full = joinTags(art.positive, prompt, ...inline);
+  // 인물 칸이 따로 없는 그림 AI에는 한 글로 보낸다. 둘이면 태그가 섞이지 않게 줄을 나눈다.
+  const inline = art.separate !== false || !cast.length ? "" : cast.length === 1 ? `, ${cast[0].prompt}` : cast.map((c) => `\n${c.name}'s Appearance: ${c.prompt}`).join("");
+  const full = joinTags(art.positive, prompt) + inline;
   return {
     connectionId: art.connectionId, purpose: "avatar", name: PAINT_NAME, appearance: full, width, height,
     promptOverrides: [{ id: `avatar:${PAINT_NAME}`, prompt: full, negativePrompt: joinTags(art.negative, "nsfw, nude, text, watermark, signature, speech bubble, phone screenshot, user interface") }],
-    ...(art.separate !== false && cast.length ? { characterPrompts: cast } : {}),
+    // NovelAI의 인물 칸은 숫자 없이 girl, boy로 시작한다.
+    ...(art.separate !== false && cast.length ? { characterPrompts: cast.map((c) => ({ ...c, prompt: c.prompt.replace(/(^|, )1(boy|girl|other)(?=,|$)/i, "$1$2") })) } : {}),
   };
 }
 /** 이 방의 삽화가 쓰는 연결과 그림체. 미리보기만 부르므로 돈이 들지 않는다. */
@@ -1128,16 +1145,80 @@ async function artOf(here) {
   const probe = await api("/characters/avatar-generation/preview", { method: "POST", body: JSON.stringify(paintBody(art, "1girl", [{ name: "probe", prompt: "1girl", position: { x: 0.5, y: 0.5 } }])) }).catch(() => null);
   return { ...art, separate: (probe?.items?.[0]?.characterPrompts?.length ?? 0) > 0 };
 }
+const WEAR = /\b(clothes|clothing|outfit|shirt|t-shirt|blouse|suit|jacket|coat|blazer|hoodie|sweater|cardigan|vest|dress|skirt|pants|trousers|jeans|shorts|uniform|apron|necktie|tie|scarf|gloves|hat|cap|beanie|boots|shoes|sneakers|heels|socks|stockings|pajamas|robe|kimono|hanbok|armor|cloak|cape|turtleneck|collared|sleeves)\b/i;
+const tagList = (tags) => tags.split(",").map((t) => t.trim()).filter(Boolean);
+const LOOKS = `You turn written descriptions of characters into image tags. Return one JSON object on one line and nothing else: {"owner":"","lead":""}
+- Each value is one line of Danbooru-style tags: lowercase English, comma separated. Start with 1boy, 1girl or 1other, then age, build, hair (length, style, colour), eyes, skin, face, marks, then the clothes they usually wear.
+- Put in every visible trait the description states, 12 to 30 tags. Never guess, never change a colour or a length, never add what it does not say. Leave out personality, actions, places and anything sexual.
+- Leave a value empty when there is nothing about that person.`;
+/** 카드의 외모 글이 태그에 아직 안 담겼으면(옛 휴대폰이거나 카드를 고쳤으면) AI에게 한 번만 옮겨 받아 둔다. */
+async function refreshLooks(mine, here, cards, bodies, need) {
+  const { looks } = mine.data;
+  const from = bodies.map((b) => hash(b.prose));
+  const about = cards.map((c, i) => bodies[i].prose || (looks[WHO[i]] ? "" : str(c?.description, 2500)));
+  const stale = WHO.some((w, i) => need.includes(w) && about[i] && !(enough(bodies[i].tags) && WEAR.test(bodies[i].tags)) && (!looks[w] || (bodies[i].prose && looks.from?.[i] !== from[i])));
+  if (!stale) return;
+  const connectionId = writerId(here);
+  if (!connectionId) throw new Error("생김새를 읽을 AI 연결이 없어요");
+  const raw = obj(parseLoose(await ask(connectionId, WHO.map((w, i) => `${w.toUpperCase()}:\n${about[i] || "(nothing)"}`).join("\n\n"), { system: LOOKS, max: 6000, side: true })));
+  for (const w of WHO) looks[w] = decent(raw[w]) || looks[w];
+  looks.from = from;
+  void savePeek(mine);
+}
+const WHO = ["owner", "lead"];
+/** 로라 이름 하나만 적어 둔 태그로는 생김새를 알 수 없다. */
+const enough = (tags) => tagList(tags).length >= 5;
+/** 사진에 보이는 두 사람. AI가 빠뜨렸으면 사진의 갈래로 안다. */
+function seenIn(item) {
+  if (/\bno humans\b/i.test(item.draw)) return [];
+  if (item.who.length || !/\b(\d\s?\+?(boy|girl|other)s?|solo|couple|selfie|man|woman|person)\b/i.test(item.draw)) return item.who;
+  if (item.kind === "together") return WHO;
+  if (["of", "secret"].includes(item.kind)) return ["lead"];
+  return /\bselfie\b/i.test(item.draw) ? { own: ["owner"], sent: ["owner"], show: ["owner"], got: ["lead"], by: ["lead"] }[item.kind] ?? [] : [];
+}
+const HEADS = /^(\d+)\+?\s*(boy|girl|other)s?$/i;
+const LOOK = /\b(black|white|grey|gray|silver|brown|blonde?|red|orange|pink|purple|blue|green|yellow|golden|amber|dark|light|long|short|medium|curly|wavy|straight)\b.*\b(hair|eyes)\b/i;
+/** 두 사람만 있는 사진이면 사람 수와 성별을 카드에 맞추고, 사진 글에 끼어든 머리·눈 색을 뺀다. */
+function sceneTags(draw, cast) {
+  const tags = tagList(draw);
+  const heads = tags.reduce((n, t) => n + Number(HEADS.exec(t)?.[1] ?? 0), 0);
+  const sexes = cast.map((c) => tagList(c.prompt).map((t) => HEADS.exec(t)?.[2]?.toLowerCase()).find(Boolean));
+  if (!cast.length || heads > cast.length || sexes.some((x) => !x) || /\b(people|group|crowd|multiple|friends|family)\b/i.test(draw)) return draw;
+  const count = ["boy", "girl", "other"].map((x) => [x, sexes.filter((y) => y === x).length]).filter(([, n]) => n).map(([x, n]) => `${n}${x}${n > 1 ? "s" : ""}`);
+  return [...count, ...tags.filter((t) => !HEADS.test(t) && !LOOK.test(t))].join(", ");
+}
+/** 한 사람의 그림 태그. 카드의 이미지 태그는 적힌 그대로 쓰고, 옷이 없으면 평소 옷만 보탠다. 사진에 옷이 따로 적혀 있으면 평소 옷은 뺀다. */
+function bodyTags(tags, looks, dressed) {
+  const own = tagList(decent(tags, 1500)), read = tagList(looks);
+  const worn = read.filter((t) => WEAR.test(t)), plain = read.filter((t) => !WEAR.test(t));
+  const body = enough(tags) ? own : [...own, ...plain.filter((t) => !own.includes(t))];
+  const start = body.some((t) => HEADS.test(t)) ? [] : plain.filter((t) => HEADS.test(t)).slice(0, 1);
+  return [...start, ...body, ...(dressed || own.some((t) => WEAR.test(t)) ? [] : worn)].join(", ");
+}
+async function castOf(here, mine, item) {
+  const seen = seenIn(item);
+  if (!seen.length) return [];
+  const tale = here.talk && !here.personaId && !here.as ? chooseStory(here, mine.key, mine.name) : null;
+  const story = tale && (await readRoom(tale.id, here.convos).catch(() => null));
+  const me = story?.me ?? here.me;
+  const cards = [here.people.find((p) => p.key === mine.key)?.card ?? null, me.card];
+  const bodies = cards.map((c) => bodyOf(c, here.chatId, story?.chatId));
+  await refreshLooks(mine, here, cards, bodies, seen);
+  const dressed = seen.length === 1 && WEAR.test(item.draw);
+  const cast = seen.map((w) => ({ name: w === "owner" ? mine.name : me.name, prompt: bodyTags(bodies[WHO.indexOf(w)].tags, mine.data.looks[w], dressed) })).filter((c) => c.prompt);
+  return cast.map((c, i) => ({ ...c, position: { x: cast.length > 1 ? 0.3 + i * 0.4 : 0.5, y: 0.5 } }));
+}
 async function drawPicture(here, mine, item, signal) {
+  const cast = await castOf(here, mine, item);
+  signal.throwIfAborted();
   const art = await artOf(here);
-  const who = item.who.filter((w) => mine.data.looks[w]);
-  const cast = who.map((w, i) => ({ name: w === "owner" ? mine.name : here.me.name, prompt: mine.data.looks[w], position: { x: who.length > 1 ? 0.3 + i * 0.4 : 0.5, y: 0.5 } }));
-  const body = paintBody(art, item.draw, cast);
+  const scene = sceneTags(item.draw, cast);
+  const body = paintBody(art, scene, cast);
   const res = await api("/characters/avatar-generation", { method: "POST", signal, body: JSON.stringify(body) });
   const [, type, data] = /^data:(image\/[\w.+-]+);base64,(.+)$/s.exec(String(res?.image ?? "")) ?? [];
   if (!data) throw new Error("그림이 아닌 답이 왔어요");
   const form = new FormData();
-  for (const [k, v] of Object.entries({ prompt: joinTags(item.draw, ...cast.map((c) => c.prompt)), provider: res.provider ?? "", model: res.model ?? "", width: res.width ?? PICTURE_SIZE[0], height: res.height ?? PICTURE_SIZE[1] })) form.append(k, String(v));
+  for (const [k, v] of Object.entries({ prompt: joinTags(scene, ...cast.map((c) => c.prompt)), provider: res.provider ?? "", model: res.model ?? "", width: res.width ?? PICTURE_SIZE[0], height: res.height ?? PICTURE_SIZE[1] })) form.append(k, String(v));
   form.append("file", new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }), `phone.${{ "image/jpeg": "jpg", "image/webp": "webp" }[type] ?? "png"}`);
   const saved = await api(`/gallery/${encodeURIComponent(here.chatId)}/upload`, { method: "POST", body: form });
   return picture(saved?.url);
@@ -1203,7 +1284,7 @@ async function fillAlbum(mine, here, owner) {
     if (!connectionId) throw new Error("방에 정해 둔 연결이 없어요");
     const other = chooseStory(here, key, name);
     const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
-    const base = here.talk && tale ? { ...tale, me: here.personaId ? here.me : tale.me } : here;
+    const base = here.talk && tale ? { ...tale, me: here.personaId || here.as ? here.me : tale.me } : here;
     const there = new Set(data.photos.map((p) => p.img).filter(Boolean));
     const [log, lore, pictures] = await Promise.all([
       base.talk ? "" : recentLog(base, 6000).catch(() => ""),
@@ -1662,7 +1743,7 @@ async function makePhone() {
     // 콘보방에서 열었으면 설정, 기억, 삽화는 이어진 롤플방 것을 쓴다.
     const other = chooseStory(here, key, name);
     const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
-    const base = here.talk && tale ? { ...tale, me: here.personaId ? here.me : tale.me } : here;
+    const base = here.talk && tale ? { ...tale, me: here.personaId || here.as ? here.me : tale.me } : here;
     const chosen = await Promise.all(chooseConvos(here, key, name).map((c) => readConvo(base, c, who)));
     const convos = chosen.filter((c) => c.lines.length).map((c, i) => ({ ...c, id: `c${i + 1}` }));
     const onlyTalk = here.talk && !tale && convos.some((c) => c.chatId === here.chatId);
@@ -1674,6 +1755,7 @@ async function makePhone() {
     if (job.stopped) return;
     const raw = parseLoose(await ask(connectionId, buildPrompt({ room: base, person: who, log, memory, lore, scene, pictures, convos, earlier, device, setup: keep && before.data.setup, last: before ? lastSeen(before.data) : "", sly: before?.data.sly, language: settings.language })));
     const data = cleanPhone(raw, forced, pictures, convos, base.me.name);
+    data.looks.from = [who.card, base.me.card].map((c) => hash(bodyOf(c, base.chatId, here.chatId).prose));
     if (keep) data.device = { ...keep, wallpaper: data.device.wallpaper.same ? keep.wallpaper : data.device.wallpaper };
     const next = { id: uid(), chatId: here.chatId, key, name, at: Date.now(), seen: false, fit: true, card: cardMark, data };
     await keepPeek(next).catch((e) => marinara.log.warn("휴대폰 저장 실패", e));
