@@ -10,20 +10,24 @@ const PICTURE_SIZE = [832, 1216];
 const THUMB = 320; // 서버가 만들어 주는 작은 그림의 폭
 const KEEP_PER_PERSON = 4;
 const KEEP_BYTES = 700_000;
+const SCOUT_ROOMS = 40; // 카드 없는 NPC 이름을 찾아보는 최근 롤플방 수
+const CROWD_FIRST = 7; // 다른 방 사람을 처음에 보여 주는 수
 
 // ---------- 기종 ----------
 const DEVICES = [
-  ["slab", "최신 유리폰", "유행에 밝거나 평범한 요즘 사람"],
-  ["grid", "펀치홀 폰", "실용적이고 정리를 잘하는 사람"],
-  ["flip", "접는 폰", "멋을 아는 사람, 연예인, 사교적인 사람"],
+  ["slab", "아이폰", "보이는 것과 유행에 마음을 쓰는 사람, 학생, 예술 쪽 일"],
+  ["galaxy", "갤럭시", "일이 먼저인 사람, 통화 녹음과 삼성페이가 필요한 사람"],
+  ["flip", "갤럭시 플립", "멋을 아는 사람, 연예인, 사교적인 사람"],
+  ["grid", "실속형 갤럭시", "실용적이고 폰에 돈을 안 쓰는 사람"],
   ["gaming", "게이밍폰", "게이머, 해커, 밤샘형"],
-  ["home", "홈버튼 폰", "물건을 오래 쓰는 사람, 학생, 무심한 사람"],
+  ["home", "홈버튼 아이폰", "물건을 오래 쓰는 사람, 학생, 무심한 사람"],
   ["budget", "보급형 폰", "형편이 빠듯하거나 급히 산 폰, 대포폰, 어르신"],
   ["qwerty", "쿼티 폰", "일 중독, 비밀이 많은 사업가, 2010년대"],
   ["folder", "폴더폰", "2000년대, 연락을 끊고 사는 사람, 군인, 어르신"],
   ["letters", "편지함", "휴대폰이 없는 시대나 세계(로맨스 판타지, 사극, 무협)"],
 ];
 const DEVICE_KEYS = DEVICES.map(([k]) => k);
+const MAKER = { slab: "iphone", home: "iphone", galaxy: "galaxy", flip: "galaxy", grid: "galaxy" };
 const deviceLabel = (k) => DEVICES.find(([key]) => key === k)?.[1] ?? "휴대폰";
 const CASES = ["none", "clear", "silicone", "leather", "bumper", "glitter"];
 const KINDS = ["got", "sent", "together", "of", "secret", "show", "by"]; // 사진이 휴대폰에 들어온 길
@@ -47,6 +51,8 @@ const LETTER_LABELS = {
   messages: "편지 묶음", calls: "찾아온 사람", search: "서재에서 찾아본 것", notes: "일기장", photos: "작은 그림", calendar: "약속",
   music: "악보", pay: "장부", alarms: "종 치는 때", places: "지도", settings: "서랍 밑바닥",
 };
+const IPHONE_LABELS = { calls: "전화", search: "사파리", calendar: "캘린더", pay: "지갑" };
+const GALAXY_LABELS = { calls: "전화", voice: "음성 녹음", notes: "노트", photos: "갤러리", calendar: "캘린더", pay: "월렛" };
 const FOLDER_LABELS = { messages: "문자", calls: "통화 기록", videos: "동영상", voice: "녹음", notes: "메모장", photos: "사진첩", music: "MP3" };
 const LETTER_GLYPHS = { messages: "envelope", calls: "visitor", search: "book", notes: "quill", pay: "coins", settings: "drawer" };
 const GLYPHS = {
@@ -227,6 +233,15 @@ const cssUrl = (path) => `url("${new URL(path, location.href).href.replace(/["\\
 const thumb = (url) => (/^\/api\/(gallery|avatars)\/file\//.test(url) && !/[?&]w=/.test(url) ? `${url}${url.includes("?") ? "&" : "?"}w=${THUMB}` : url);
 const picture = (path) => (typeof path === "string" && /^(\/(?!\/)|https?:\/\/|data:image\/)/.test(path) ? path : "");
 
+/** 카드가 없는 NPC. 트래커와 기억 서재에 이름이 나온 사람들이다. */
+function npcsIn(state, memo, known) {
+  const around = list(state?.presentCharacters, 30);
+  const taken = new Set(known.filter(Boolean).map((n) => n.trim()));
+  const heard = [...around.map((c) => c?.name), ...list(memo?.scenes, 10_000).slice(-60).reverse().flatMap((x) => list(x?.present, 20)), ...list(memo?.facts, 10_000).slice(-200).reverse().map((x) => x?.about)];
+  return [...new Set(heard.map((n) => str(n, 40)).filter((n) => n && !taken.has(n)))].slice(0, 12)
+    .map((name) => ({ key: `*${name}`, name, card: null, avatar: picture(around.find((c) => c?.name === name)?.avatarPath) }));
+}
+
 async function readRoom(chatId, convos) {
   const path = `/chats/${encodeURIComponent(chatId)}`;
   const others = [api(`${path}/game-state`).catch(() => null), api(`/memory-module${path}/scenes`).catch(() => null), convos ?? readConvos()];
@@ -237,12 +252,9 @@ async function readRoom(chatId, convos) {
   const self = cardOf(mine);
   const myName = self?.name || mine?.name;
   const me = myName ? { name: myName, card: { ...mine, ...self }, avatar: picture(mine.avatarPath) } : { name: "나", card: {}, avatar: "" };
-  const taken = new Set([me.name, ...people.map((p) => p.name)].map((n) => n.trim()));
-  const heard = [...list(state?.presentCharacters, 30).map((c) => c?.name), ...list(store?.scenes, 10_000).slice(-60).reverse().flatMap((x) => list(x?.present, 20)), ...list(store?.facts, 10_000).slice(-200).reverse().map((x) => x?.about)];
-  const npcs = [...new Set(heard.map((n) => str(n, 40)).filter((n) => n && !taken.has(n)))].slice(0, 12)
-    .map((name) => ({ key: `*${name}`, name, card: null, avatar: picture(list(state?.presentCharacters, 30).find((c) => c?.name === name)?.avatarPath) }));
+  const npcs = npcsIn(state, store, [me.name, ...people.map((p) => p.name)]);
   const meta = obj(cardOf({ data: chat.metadata }));
-  return { chatId, name: str(chat.name, 60), connectionId: chat.connectionId || "", personaId: chat.personaId || "", as: chat.personaCharacterId || "", talk: chat.mode === "conversation", linkedTo: chat.connectedChatId || meta.dmOriginChatId || "", convos: found, characterIds: idList(chat.characterIds), books: idList(meta.activeLorebookIds), people, me, npcs, state, store };
+  return { chatId, name: str(chat.name, 60), connectionId: chat.connectionId || "", personaId: chat.personaId || "", as: chat.personaCharacterId || "", game: chat.mode === "game", talk: chat.mode === "conversation", linkedTo: chat.connectedChatId || meta.dmOriginChatId || "", convos: found, characterIds: idList(chat.characterIds), books: idList(meta.activeLorebookIds), people, me, npcs, state, store };
 }
 
 const cleanMessage = (text) =>
@@ -373,9 +385,9 @@ async function readConvos() {
     .map((c) => ({ id: c.id, mode: c.mode, name: str(c.name, 60), ids: idList(c.characterIds), groupId: c.groupId || "", persona: c.personaId || "", as: c.personaCharacterId || "", linkedTo: [c.connectedChatId, obj(cardOf({ data: c.metadata })).dmOriginChatId].filter(Boolean), at: String(c.lastMessageAt) }))
     .filter((c) => c.ids.length)
     .sort((a, b) => b.at.localeCompare(a.at));
-  const ids = [...new Set(rooms.flatMap((c) => c.ids))];
+  const ids = [...new Set(rooms.flatMap((c) => [...c.ids, c.as]).filter(Boolean))];
   const found = ids.length ? await api("/characters/summaries", { method: "POST", body: JSON.stringify({ ids }) }).catch(() => []) : [];
-  return { chats: rooms.filter((c) => c.mode === "conversation"), stories: rooms.filter((c) => c.mode === "roleplay"), names: new Map(list(found, 100_000).map((c) => [c?.id, str(c?.name ?? cardOf(c)?.name, 60)]).filter(([, n]) => n)) };
+  return { chats: rooms.filter((c) => c.mode === "conversation"), stories: rooms.filter((c) => c.mode === "roleplay"), faces: new Map(list(found, 100_000).map((c) => [c?.id, picture(c?.avatarUrl)])), names: new Map(list(found, 100_000).map((c) => [c?.id, str(c?.name ?? cardOf(c)?.name, 60)]).filter(([, n]) => n)) };
 }
 /** 그 사람이 나오는 콘보방 전부. 이 방과 이어진 방이 맨 앞이다. */
 function convosWith(here, key, name, from = here.convos.chats) {
@@ -407,6 +419,70 @@ function chooseStory(here, key, name) {
   const rooms = storiesWith(here, key, name);
   if (picked) return rooms.find((c) => c.id === picked) ?? null;
   return here.talk ? (rooms.find((c) => c.same) ?? null) : null;
+}
+
+// ---------- 모든 방의 인물 ----------
+let world = { chats: [], stories: [], names: new Map(), faces: new Map() }; // 내 방 전부. 창을 열 때 읽는다.
+let atRoom = null; // 마리나라 화면에 열려 있는 방. 홈 화면이면 없다.
+let everyRoom = []; // 열려 있는 방이 맨 앞이고, 그다음은 최근에 이야기한 순서다.
+let crowd = []; // 고를 수 있는 사람들 { id, key, name, avatar, near, rooms }
+let casts = {}; // 방마다 찾아 둔 카드 없는 NPC { 방: { at, npcs: [[이름, 얼굴]] } }
+const roomCalled = (name) => name || "이름 없는 방";
+/** 모든 방의 인물을 한 사람에 한 칸씩 모은다. 카드 없는 NPC는 같은 캐릭터들이 나오는 방끼리만 같은 사람으로 본다. */
+function gather() {
+  const all = [...world.stories, ...world.chats].sort((a, b) => b.at.localeCompare(a.at));
+  const now = atRoom && { id: atRoom.chatId, mode: atRoom.talk ? "conversation" : "roleplay", name: atRoom.name, ids: atRoom.characterIds, at: all.find((c) => c.id === atRoom.chatId)?.at ?? new Date().toISOString() };
+  everyRoom = now ? [now, ...all.filter((c) => c.id !== now.id)] : all;
+  const typed = peeksOf().filter((p) => p.key.startsWith("*"));
+  const found = new Map();
+  for (const r of everyRoom) {
+    const near = r === now;
+    const cast = near ? atRoom.people : r.ids.map((id) => ({ key: id, name: world.names.get(id), avatar: world.faces.get(id) }));
+    const npcs = [...(near ? atRoom.npcs : list(casts[r.id]?.npcs, 12).map(([name, avatar]) => ({ key: `*${name}`, name, avatar: picture(avatar) }))), ...typed.filter((p) => p.chatId === r.id).map((p) => ({ key: p.key, name: p.name, avatar: "" }))];
+    const mark = [...r.ids].sort().join();
+    for (const p of [...cast, ...npcs]) {
+      if (!p.name) continue;
+      const id = p.key.startsWith("*") ? `${p.key}|${mark}` : p.key;
+      const one = found.get(id) ?? { id, key: p.key, name: p.name, avatar: "", near, rooms: [] };
+      one.avatar ||= p.avatar || "";
+      if (one.rooms.at(-1) !== r) one.rooms.push(r);
+      found.set(id, one);
+    }
+  }
+  const rank = (p) => (p.near ? 0 : p.key.startsWith("*") ? 2 : 1);
+  crowd = [...found.values()].sort((a, b) => rank(a) - rank(b));
+}
+let scouting = false;
+/** 최근 롤플방을 뒤에서 하나씩 들여다보고 카드 없는 NPC 이름을 모은다. 찾은 것은 저장해 두고, 다음부터는 새 글이 올라온 방만 다시 읽는다. */
+async function scout(tell) {
+  if (scouting) return;
+  scouting = true;
+  const recent = world.stories.slice(0, SCOUT_ROOMS);
+  const found = Object.fromEntries(recent.filter((r) => casts[r.id]).map((r) => [r.id, casts[r.id]]));
+  const todo = recent.filter((r) => found[r.id]?.at !== r.at && r.id !== atRoom?.chatId);
+  const wasNew = todo.length > 0;
+  const mine = new Map();
+  const nameOf = (id) => mine.get(id) ?? mine.set(id, api(`/characters/personas/${encodeURIComponent(id)}`).then((p) => str(p?.name, 60) || str(cardOf(p)?.name, 60), () => "")).get(id);
+  let memory = true;
+  const work = async () => {
+    for (let r; !root.hidden && (r = todo.shift()); ) {
+      const path = `/chats/${encodeURIComponent(r.id)}`;
+      let ok = true;
+      const missing = (e) => { if (e.status !== 404) ok = false; return null; };
+      const [state, memo, myName] = await Promise.all([
+        api(`${path}/game-state`).catch(missing),
+        memory ? api(`/memory-module${path}/scenes`).catch((e) => { if (e.status === 404) memory = false; return missing(e); }) : null,
+        r.persona ? nameOf(r.persona) : "",
+      ]);
+      if (!ok) continue;
+      found[r.id] = { at: r.at, npcs: npcsIn(state, memo, [myName, world.names.get(r.as), ...r.ids.map((id) => world.names.get(id))]).map((p) => [p.name, p.avatar.length < 300 ? p.avatar : ""]) };
+      casts = { ...casts, [r.id]: found[r.id] };
+      tell();
+    }
+  };
+  await Promise.all([work(), work()]);
+  scouting = false;
+  if (wasNew) store(() => ({ cast: found })).catch(() => {});
 }
 
 // 별표 안은 서술과 속마음이라 메신저에는 안 보낸 말이다. 한 단어만 강조한 별표는 글자로 남긴다.
@@ -503,19 +579,22 @@ REAL CHATS (only when they are given)
 - If no real chat with the lead is given, invent that thread yourself, both sides, 8 to 14 lines over a few days, in the tone their tie calls for. The lead writes the way they talk in the log, but must not confess, promise or reveal anything there that would change the story.
 
 The device
-Pick the one THIS character would own, from their age, money, job, taste, carefulness and era. Do not default to "slab".
-- "slab" current premium glass phone. "grid" current practical punch-hole phone. "flip" stylish folding phone. "gaming" gaming phone. "home" old phone with a home button, kept for years. "budget" cheap plastic phone, burner or senior phone. "qwerty" old business phone with keys. "folder" 2000s clamshell phone. "letters" only for a world without phones and never with REAL CHATS: a private letter box (messages become letters, notes a diary, photos small sketches, pay a ledger; no numbers, spam, web, videos or app words there).
+Choose what THIS person would really carry. iPhone and Galaxy are both everyday phones: neither is the default, and neither means rich, young, cold or important. Weigh both sides from job, age, money, temper, taste and era, put the deciding fact in why, then choose to match it. People in one story need not carry the same one.
+- "slab" iPhone: minds how things look, uses what friends use, shares photos, student or twenties, art, fashion, music, lived abroad.
+- "galaxy" top Galaxy: phone as a tool, records calls, pays by tapping, big screen, pen, many windows, changes every setting; office, sales, executive, police, soldier, doctor, engineer, driver, shop owner; has always used one.
+- "flip" folding Galaxy: stylish, sociable, performer, likes to be noticed. "grid" mid-range Galaxy: thrifty, practical, does not care about phones.
+- "home" old iPhone with a home button, kept for years. "gaming" gaming phone. "budget" cheap plastic Android, burner or senior phone. "qwerty" old business phone with keys. "folder" 2000s clamshell phone. "letters" only for a world without phones and never with REAL CHATS: a private letter box (messages become letters, notes a diary, photos small sketches, pay a ledger; no numbers, spam, web, videos or app words there).
 - color is the body colour; case one of "none","clear","silicone","leather","bumper","glitter"; crack true only for a careless or rough owner; strap is a short name of a hanging charm, or "".
 - tone is the plain pastel colour that stands in until a picture is drawn; choose its hue by this person's taste.
 
 The settings
 Work out every value from who this person is; two different people never end up with the same setup.
-- setup.lock "pin","pattern","face","none". Private, careful or guilty people lock it well; trusting, careless or elderly ones may not lock it at all.
+- setup.lock "pin","pattern" (never on an iPhone),"face","none". Private, careful or guilty people lock it well; trusting, careless or elderly ones may not lock it at all.
 - setup.sound "ring","vibrate","silent". setup.dnd true for someone who shuts people out, works, or sleeps on schedule. setup.preview false hides message text on the lock screen (secretive, or careful at work).
 - setup.text "small","normal","large","huge" (eyesight, age). setup.clock24 for military, precise or technical people. setup.clockFont "plain","round","serif","digital" by taste.
 - setup.home "tidy","minimal" (cannot stand clutter),"folder" (sorts things; setup.folderName is what they typed as its name),"easy" (big icons, not good with phones).
 - setup.badges false for someone who cannot stand red dots; someone who ignores people has huge unread numbers instead. setup.saver when they live on a low battery. setup.airplane true only if they are cutting everyone off right now.
-- settings: 6 to 8 other rows as they stand in the settings app, name and value, under 20 characters each. Most are dull and true to type; two or three give the owner away (one chat with its own sound, location shared with a single person, messages erased after a day, a blocked list, a Wi-Fi name).
+- settings: 6 to 8 other rows as they stand in the settings app of that phone, name and value, under 20 characters each. Most are dull and true to type; two or three give the owner away (one chat with its own sound, location shared with a single person, messages erased after a day, a blocked list, a Wi-Fi name).
 
 The pictures
 - The wallpaper shows the tie. Dating or married: a photo of the two together, who ["owner","lead"]: a selfie side by side (couple, heads together) or a snapshot someone took, at a place or moment from the log; a shy owner may use the lead alone, from behind, with hide:true. Pining: the lead, or something only the owner would understand, with hide:true, which keeps the lock screen plain. Just fought: still the old photo, or freshly changed to something empty. Broken up: something empty. Friends, family, teammates: a group or everyday snapshot if this person is the type. Anyone else: nothing of the lead, only the owner's taste. wallpaper.why gives the reason in one short Korean sentence.
@@ -552,7 +631,7 @@ Language
 
 JSON shape. Write it on one line with no spaces between fields. Leave out empty strings and empty lists. Add these only where they apply: real, pinned:true, lead:true, deleted:true, story:true, secret:true, locked:true, trash:true, crack:true, hide:true, on:false, n (above 1), seen (below 100), pic, album. In a thread, give time only on the last of the lines sent together.
 {"tie":{"now":"","hidden":""},
-"device":{"model":"","why":"one short Korean sentence","color":"#rrggbb","case":"none","caseColor":"#rrggbb","strap":"","dark":false,"wallpaper":{"tone":"#rrggbb","why":"","draw":"","who":[]}},
+"device":{"why":"one short Korean sentence","model":"","color":"#rrggbb","case":"none","caseColor":"#rrggbb","strap":"","dark":false,"wallpaper":{"tone":"#rrggbb","why":"","draw":"","who":[]}},
 "looks":{"owner":"","lead":""},
 "setup":{"lock":"pin","sound":"ring","dnd":false,"preview":true,"text":"normal","clock24":false,"clockFont":"plain","home":"tidy","folderName":"","badges":true,"saver":false,"airplane":false},
 "settings":[{"name":"","value":""}],
@@ -724,7 +803,7 @@ function cleanDevice(raw, forced, pictures) {
   const color = hex(d.color, "#2b2d33");
   const w = obj(d.wallpaper);
   return {
-    model: forced || oneOf(d.model, DEVICE_KEYS, "grid"),
+    model: forced || oneOf(d.model, DEVICE_KEYS, "galaxy"),
     why: str(d.why, 160),
     color,
     case: oneOf(d.case, CASES, "none"),
@@ -805,7 +884,13 @@ function cleanPhone(raw, forced, pictures, convos = [], me = "") {
   const status = obj(d.status);
   const lock = obj(d.lock);
   const setup = cleanSetup(d.setup);
-  const pin = str(lock.pin).replace(/\D/g, "");
+  const device = cleanDevice(d.device, forced, pictures);
+  let pin = str(lock.pin).replace(/\D/g, "");
+  // 아이폰에는 패턴 잠금이 없고, 홈버튼 아이폰에는 얼굴 인식이 없다.
+  if ((setup.lock === "pattern" && MAKER[device.model] === "iphone") || (setup.lock === "face" && device.model === "home")) {
+    setup.lock = "pin";
+    pin = pin.slice(0, 4);
+  }
   const pinOk = setup.lock === "pattern" ? /^[1-9]{4,9}$/.test(pin) : /^\d{4}$/.test(pin);
   if (!pinOk) setup.lock = "none";
   const incoming = obj(d.incoming);
@@ -823,7 +908,7 @@ function cleanPhone(raw, forced, pictures, convos = [], me = "") {
   const video = (x) => (str(x.title) ? { title: str(x.title, 140), channel: str(x.channel, 40), tr: tr(x), length: str(x.length, 10), time: str(x.time, 24), seen: clamp(Math.round(Number(x.seen ?? 100) || 0), 0, 100), n: clamp(Math.round(Number(x.n) || 1), 1, 999) } : null);
   const phone = {
     tie: { now: str(obj(d.tie).now, 80), hidden: str(obj(d.tie).hidden, 200) },
-    device: cleanDevice(d.device, forced, pictures),
+    device,
     looks: { owner: decent(obj(d.looks).owner), lead: decent(obj(d.looks).lead) },
     setup,
     settings: items(d.settings, 10, (x) => (str(x.name) ? { name: str(x.name, 40), value: str(x.value, 60), tr: tr(x) } : null)),
@@ -923,6 +1008,8 @@ const BLANK = { tie: { now: "", hidden: "" }, web: { visits: [], tabs: [], marks
 const PEEK = "peek:"; // 휴대폰마다 따로 저장해서, 하나가 바뀌면 그것만 보낸다.
 const peeksOf = () =>
   Object.entries(saved).filter(([key, p]) => key.startsWith(PEEK) && p).map(([, p]) => ({ ...p, data: { ...BLANK, ...p.data } })).sort((a, b) => b.at - a.at);
+/** 고급폰이 아이폰뿐이던 때(0.7.0까지) 고른 아이폰은 다음에 새로 볼 때 인물에 맞게 다시 고른다. */
+const settled = (p) => Boolean(p && (p.fit || p.data.device.model !== "slab"));
 const personPeeks = (chatId, key) => peeksOf().filter((p) => p.chatId === chatId && p.key === key);
 let saving = Promise.resolve();
 /** 저장은 차례로 하나씩 한다. 답에 저장된 것 전부가 오므로 따로 다시 읽지 않는다. */
@@ -938,6 +1025,7 @@ async function readSaved() {
   await saving;
   saved = await marinara.storage.get().catch(() => saved);
   Object.assign(settings, DEFAULTS, obj(saved.settings));
+  casts = obj(saved.cast);
 }
 const saveSettings = () => void store(() => ({ settings })).catch(() => {});
 const waiting = new Map();
@@ -1084,19 +1172,21 @@ function lookButton() {
   return button;
 }
 
-let room = null;
+let room = null; // 지금 고른 사람의 방
+const roomsRead = new Map(); // 창을 연 동안 읽은 방. 사람을 바꿔 골라도 다시 읽지 않는다.
 let links = []; // 마리나라에 있는 연결들. 창을 열 때 읽는다.
 let person = null;
-let pick = { key: "", other: "", model: "" };
+let pick = { id: "", key: "", other: "", model: "", chatId: "" };
+let showCrowd = () => {}; // 시작 화면의 사람 목록을 다시 그린다.
 let peek = null; // 지금 들고 있는 휴대폰
 let ui = null; // { folded, unlocked, nav, screen, minutes }
 let tickTimer = 0;
 let incomingTimer = 0;
 let noticeTimer = 0;
 // 휴대폰은 창을 닫아도 뒤에서 계속 만든다.
-let making = null; // 지금 만드는 휴대폰 { name, chatId, roomName, model, writer, began, box, stopped, stop() }
-let ready = null; // 다 만들었지만 아직 안 본 휴대폰 { name, chatId, roomName, peek }
-let failed = null; // 창을 닫은 사이에 못 만든 이유 { chatId, text }
+let making = null; // 지금 만드는 휴대폰 { name, roomName, model, writer, began, box, stopped, stop() }
+let ready = null; // 다 만들었지만 아직 안 본 휴대폰 { roomName, peek }
+let failed = ""; // 창을 닫은 사이에 못 만든 이유
 
 const topButton = (label, onclick, extra = "") => h("button", { type: "button", class: `pp-top-btn ${extra}`.trim(), onclick }, label);
 function close() {
@@ -1111,60 +1201,85 @@ function stopClock() {
   marinara.clearTimeout(incomingTimer);
 }
 
+function roomFor(chatId, all = world) {
+  if (!roomsRead.has(chatId)) roomsRead.set(chatId, readRoom(chatId, all).catch((e) => { roomsRead.delete(chatId); throw e; }));
+  return roomsRead.get(chatId);
+}
 async function open() {
-  const chatId = activeChatId();
-  if (!chatId) return;
   hideNotice();
   root.hidden = false;
   topTitle.textContent = "휴대폰 훔쳐보기";
   topActions.replaceChildren(topButton("닫기", close));
   stage.replaceChildren(h("p", { class: "pp-note" }, "방을 살펴보는 중…"));
+  roomsRead.clear();
+  const chatId = activeChatId();
+  const reading = readConvos();
   try {
-    const [next, all] = await Promise.all([readRoom(chatId), apiList("/connections").catch(() => []), readSaved()]);
+    const [all, now, wires] = await Promise.all([reading, chatId && roomFor(chatId, reading).catch((e) => e), apiList("/connections").catch(() => []), readSaved()]);
     if (root.hidden) return;
-    room = next;
-    links = all.filter((c) => c?.id);
-    if (![...room.people, ...room.npcs].some((p) => p.key === pick.key)) pick = { key: room.people[0]?.key ?? "*", other: "", model: "" };
+    world = all;
+    links = wires.filter((c) => c?.id);
+    if (now instanceof Error && !all.names.size) throw now;
+    atRoom = now && !(now instanceof Error) && !now.game ? now : null;
+    gather();
+    if (!everyRoom.length) return stage.replaceChildren(h("p", { class: "pp-note" }, "아직 이야기한 방이 없어요. 캐릭터와 이야기를 나눈 뒤에 다시 열어 주세요."));
+    const kept = atRoom ? pick.chatId === atRoom.chatId : everyRoom.some((r) => r.id === pick.chatId);
+    if (!kept || (pick.id !== "*" && !crowd.some((p) => p.id === pick.id))) {
+      const first = atRoom && !crowd[0]?.near ? null : crowd[0];
+      pick = { id: first?.id ?? "*", key: first?.key ?? "*", other: "", model: "", chatId: (first?.rooms ?? everyRoom)[0].id };
+    }
     showHere();
+    void scout(() => { gather(); showCrowd(); });
   } catch (e) {
     stage.replaceChildren(h("p", { class: "pp-note" }, `방을 읽지 못했어요. ${e.message}`));
   }
 }
 
-/** 이 방에서 만들던 휴대폰이 있으면 그것부터 보여 준다. */
+/** 다 된 휴대폰이나 만들던 휴대폰이 있으면 그것부터 보여 준다. */
 function showHere() {
-  const mine = (x) => x?.chatId === room.chatId;
-  if (mine(ready)) return holdPhone(ready.peek);
-  if (mine(making)) return showWait();
-  const text = mine(failed) ? failed.text : "";
-  if (text) failed = null;
+  if (ready) return void openPhone(ready.peek);
+  if (making) return showWait();
+  const text = failed;
+  failed = "";
   showStart(text);
+}
+/** 휴대폰을 집어 든다. 다른 방 사람의 것이면 그 방부터 읽는다. */
+async function openPhone(p) {
+  if (room?.chatId !== p.chatId) {
+    try {
+      const next = await roomFor(p.chatId);
+      if (root.hidden) return;
+      room = next;
+    } catch (e) {
+      if (ready?.peek === p) ready = null;
+      return showStart(`${josa(thingOf(p), "을", "를")} 열지 못했어요. ${e.message}`);
+    }
+  }
+  holdPhone(p);
 }
 const thingOf = (p) => `${p.name}의 ${p.data.device.model === "letters" ? "편지함" : "휴대폰"}`;
 const jobBox = h("div", { class: "pp-jobs" });
 /** 만드는 중이거나 다 된 휴대폰을 화면 가장자리 단추와 시작 화면에 알린다. */
 function showJob() {
-  const state = ready?.chatId === watched ? "ready" : making?.chatId === watched ? "making" : "";
+  const state = ready ? "ready" : making ? "making" : "";
   launcher.dataset.job = state;
   launcher.textContent = { ready: "다 됐어요", making: "만드는 중" }[state] ?? "휴대폰";
   launcher.title = state === "ready" ? `${thingOf(ready.peek)} 열기` : state ? `${making.name}의 휴대폰을 만드는 중` : "휴대폰 훔쳐보기";
   jobBox.replaceChildren(...[ready, making].filter(Boolean).map((job) =>
     h("div", { class: "pp-job" },
-      h("span", {}, h("b", {}, job === ready ? `${josa(thingOf(job.peek), "이", "가")} 다 됐어요` : `${job.name}의 휴대폰을 만드는 중이에요`), job.chatId !== room?.chatId && h("small", {}, `'${job.roomName}' 방에서 볼 수 있어요`)),
-      job.chatId === room?.chatId && h("button", { type: "button", class: "pp-top-btn", onclick: showHere }, job === ready ? "열기" : "보기"))));
+      h("span", {}, h("b", {}, job === ready ? `${josa(thingOf(job.peek), "이", "가")} 다 됐어요` : `${job.name}의 휴대폰을 만드는 중이에요`), h("small", {}, `'${job.roomName}' 방`)),
+      h("button", { type: "button", class: "pp-top-btn", onclick: () => (job === ready ? void openPhone(job.peek) : showWait()) }, job === ready ? "열기" : "보기"))));
   const go = stage.querySelector(".pp-start .pp-go");
   if (go) Object.assign(go, { disabled: Boolean(making), textContent: making ? "다른 휴대폰을 만드는 중이에요" : "몰래 집어 들기" });
 }
-/** 화면 위에서 내려오는 알림. 누르면 그 방의 휴대폰으로 간다. */
-function notify(chatId, title, text) {
+/** 화면 위에서 내려오는 알림. 어느 방에 있든 누르면 바로 그 휴대폰이 열린다. */
+function notify(title) {
   marinara.clearTimeout(noticeTimer);
-  const here = activeChatId() === chatId;
   notice.replaceChildren(h("button", { type: "button", onclick: () => {
     hideNotice();
-    if (activeChatId() !== chatId) return;
     if (root.hidden) void open();
-    else if (room?.chatId === chatId) showHere();
-  } }, h("b", {}, title), h("small", {}, here ? "눌러서 보기" : text)));
+    else showHere();
+  } }, h("b", {}, title), h("small", {}, "눌러서 보기")));
   notice.hidden = false;
   noticeTimer = marinara.setTimeout(hideNotice, 10_000);
 }
@@ -1183,7 +1298,7 @@ function writerBox() {
   const own = links.find((c) => c.id === room.connectionId);
   const tell = (c) => (c.model && c.model !== c.name ? `${linkName(c)} · ${c.model}` : linkName(c));
   const box = h("select", { class: "pp-input", onchange: (e) => { settings.connectionId = e.target.value; saveSettings(); } },
-    h("option", { value: "" }, own ? `이 방의 연결 (${linkName(own)})` : "이 방의 연결"),
+    h("option", { value: "" }, own ? `방에 정해 둔 연결 (${linkName(own)})` : "방에 정해 둔 연결"),
     links.filter((c) => !NON_CHAT_PROVIDERS.has(c.provider)).map((c) => h("option", { value: c.id }, tell(c))));
   box.value = settings.connectionId;
   if (box.selectedIndex < 0) box.value = "";
@@ -1196,21 +1311,29 @@ function showStart(message = "") {
   ui = null;
   topTitle.textContent = "휴대폰 훔쳐보기";
   topActions.replaceChildren(lookButton(), topButton("설정", showSettings), topButton("닫기", close));
+  gather();
+  // 이름을 써서 본 사람은 다음부터 목록에 한 칸이 생긴다.
+  const typed = pick.id === "*" && pick.other.trim() && crowd.find((p) => p.key === `*${pick.other.trim()}` && p.rooms.some((r) => r.id === pick.chatId));
+  if (typed) pick = { ...pick, id: typed.id, key: typed.key, other: "" };
+  const anyone = () => ({ id: "*", key: "*", name: "다른 사람", avatar: "", rooms: everyRoom.slice(0, 100) });
+  const chosen = () => crowd.find((p) => p.id === pick.id) ?? anyone();
   const key = () => (pick.key === "*" ? `*${pick.other.trim()}` : pick.key);
   const history = h("div", { class: "pp-history" });
   const drawHistory = () => {
-    const old = personPeeks(room.chatId, key());
+    const homes = pick.key === "*" ? [room.chatId] : chosen().rooms.map((r) => r.id);
+    const old = peeksOf().filter((p) => p.key === key() && homes.includes(p.chatId));
+    const seenIn = (p) => (homes.length > 1 ? `'${roomCalled(everyRoom.find((r) => r.id === p.chatId)?.name)}' · ` : "");
     history.replaceChildren(
       ...(old.length ? [h("h3", {}, "전에 본 휴대폰")] : []),
       ...old.map((p) =>
         h("div", { class: "pp-old" },
-          h("button", { type: "button", class: "pp-old-open", onclick: () => holdPhone(p) },
+          h("button", { type: "button", class: "pp-old-open", onclick: () => void openPhone(p) },
             h("span", { class: "pp-old-thumb", vars: p.data.device.wallpaper.img ? { "background-image": photoUrl(p.data.device.wallpaper.img, true) } : { "background-color": pastel(p.data.device.wallpaper.tone[0], ["gaming", "qwerty"].includes(p.data.device.model)) } }),
-            h("span", {}, h("b", {}, `${p.data.status.date || ""} ${p.data.status.time}`.trim()), h("small", {}, `${deviceLabel(p.data.device.model)} · ${new Date(p.at).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}에 봄`))),
+            h("span", {}, h("b", {}, `${p.data.status.date || ""} ${p.data.status.time}`.trim()), h("small", {}, `${seenIn(p)}${deviceLabel(p.data.device.model)} · ${new Date(p.at).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}에 봄`))),
           h("button", { type: "button", class: "pp-top-btn", onclick: async () => { await forgetPeek(p.id).catch(() => {}); if (ready?.peek.id === p.id) ready = null; drawHistory(); showJob(); } }, "지우기"))),
     );
   };
-  const known = () => personPeeks(room.chatId, key())[0];
+  const known = () => settled(personPeeks(room.chatId, key())[0]);
   const models = h("div", { class: "pp-models", role: "radiogroup", "aria-label": "기종" });
   const drawModels = () =>
     models.replaceChildren(
@@ -1218,10 +1341,10 @@ function showStart(message = "") {
         h("button", { type: "button", role: "radio", class: "pp-model", "aria-checked": String(pick.model === value), onclick: () => { pick.model = value; drawModels(); } },
           value && value !== "new" ? h("span", { class: `pp-mini pp-mini-${value}`, "aria-hidden": "true" }) : h("span", { class: "pp-mini pp-mini-auto", "aria-hidden": "true" }, "?"), h("span", {}, label))),
     );
-  const other = h("input", { class: "pp-input", type: "text", maxlength: "40", placeholder: "이름 쓰기 (목록에 없는 NPC도 돼요)", value: pick.other, hidden: pick.key !== "*", oninput: (e) => { pick.other = e.target.value; drawHistory(); drawModels(); drawLink(); } });
+  const other = h("input", { class: "pp-input", type: "text", maxlength: "40", placeholder: "이름 쓰기 (목록에 없는 NPC도 돼요)", oninput: (e) => { pick.other = e.target.value; drawHistory(); drawModels(); drawLink(); } });
   const link = h("div", { class: "pp-link" });
   const drawLink = () => {
-    const name = pick.key === "*" ? pick.other.trim() : ([...room.people, ...room.npcs].find((p) => p.key === pick.key)?.name ?? "");
+    const name = pick.key === "*" ? pick.other.trim() : chosen().name;
     const at = `${room.chatId}|${key()}`;
     const rooms = name ? convosWith(room, pick.key, name) : [];
     const used = chooseConvos(room, key(), name);
@@ -1231,14 +1354,14 @@ function showStart(message = "") {
     if (box) box.value = obj(settings.convos)[at] ?? "";
     if (box && box.selectedIndex < 0) box.value = "";
     const main = used.some((c) => c.ids.length === 1);
-    const said = (c) => `'${c.name || "이름 없는 방"}'`;
+    const said = (c) => `'${roomCalled(c.name)}'`;
     const others = name ? storiesWith(room, pick.key, name) : [];
     const story = chooseStory(room, key(), name);
     const pickStory = others.length > 0 && h("select", { class: "pp-input", "aria-label": "이을 롤플방", onchange: (e) => { settings.stories = { ...obj(settings.stories), [at]: e.target.value }; saveSettings(); drawLink(); } },
-      h("option", { value: "" }, room.talk ? "알아서 고르기" : "이 방만"), others.map((c) => h("option", { value: c.id }, `${room.talk ? "" : "이 방 + "}${c.name || "이름 없는 방"} · ${agoText(new Date(c.at))}`)), room.talk && h("option", { value: "none" }, "잇지 않기"));
+      h("option", { value: "" }, room.talk ? "알아서 고르기" : "고른 방만"), others.map((c) => h("option", { value: c.id }, `${room.talk ? "" : "고른 방 + "}${c.name || "이름 없는 방"} · ${agoText(new Date(c.at))}`)), room.talk && h("option", { value: "none" }, "잇지 않기"));
     if (pickStory) pickStory.value = obj(settings.stories)[at] ?? "";
     if (pickStory && pickStory.selectedIndex < 0) pickStory.value = "";
-    const tales = [!room.talk && "이 방", story && said(story)].filter(Boolean).join(", ");
+    const tales = [!room.talk && said(room), story && said(story)].filter(Boolean).join(", ");
     const talks = used.map(said).join(", ");
     const more = (box || pickStory) && h("details", { class: "pp-more", open: link.querySelector("details")?.open }, h("summary", {}, "이을 방 바꾸기"),
       pickStory && h("label", { class: "pp-field" }, "롤플방", pickStory), box && h("label", { class: "pp-field" }, "콘보방", box));
@@ -1249,30 +1372,80 @@ function showStart(message = "") {
         h("li", {}, h("b", {}, "콘보"), h("span", {}, talks ? `${talks}에서 나눈 대화${main ? "" : " (둘만의 대화는 지어내요)"}` : rooms.length ? "잇지 않고 지어내요" : "콘보방이 없어서 관계에 맞게 지어내요"))),
       more || "");
   };
-  const people = h("div", { class: "pp-people", role: "radiogroup", "aria-label": "누구의 휴대폰" });
-  const drawPeople = () =>
+  // 사람 목록. 지금 방 사람은 모두, 다른 방 사람은 최근 순서로 몇 명만 보이고 찾거나 펼치면 다 나온다.
+  let seek = "", spread = false;
+  const people = h("div", { class: "pp-crowd", role: "radiogroup", "aria-label": "누구의 휴대폰" });
+  const choose = (p, chatId) => {
+    pick = { id: p.id, key: p.key, other: pick.other, model: "", chatId };
+    showCrowd();
+    void drawRest();
+  };
+  const tile = (p) => {
+    const where = p.id !== "*" && !p.near && (p.rooms.length > 1 ? `방 ${p.rooms.length}개` : roomCalled(p.rooms[0].name));
+    return h("button", { type: "button", role: "radio", class: "pp-person", "aria-checked": String(pick.id === p.id), onclick: () => choose(p, p.rooms[0].id) },
+      p.id === "*" ? h("span", { class: "pp-face pp-face-add" }, "+") : face(p), h("span", { class: "pp-person-name" }, p.name), where && h("small", {}, where));
+  };
+  const group = (label, rows) => (rows.length ? [label && h("h3", {}, label), h("div", { class: "pp-people" }, rows.map(tile))] : []);
+  const find = h("input", { class: "pp-input", type: "search", maxlength: "40", placeholder: "이름이나 방 이름으로 찾기", "aria-label": "이름이나 방 이름으로 찾기", oninput: (e) => { seek = e.target.value.trim().toLowerCase(); showCrowd(); } });
+  showCrowd = () => {
+    find.hidden = crowd.length <= CROWD_FIRST;
+    if (seek) {
+      const has = (text) => text.toLowerCase().includes(seek);
+      const hits = crowd.filter((p) => has(p.name) || p.rooms.some((r) => has(r.name))).sort((a, b) => Number(has(b.name)) - Number(has(a.name)));
+      return people.replaceChildren(...group("", [...hits.slice(0, 60), anyone()]), hits.length ? "" : h("p", { class: "pp-note" }, "찾는 이름이 없어요. '다른 사람'을 눌러 이름을 직접 쓸 수 있어요."));
+    }
+    const near = crowd.filter((p) => p.near), far = crowd.filter((p) => !p.near);
+    const first = spread ? far : far.slice(0, CROWD_FIRST);
+    const mine = far.find((p) => p.id === pick.id);
+    if (mine && !first.includes(mine)) first.splice(-1, 1, mine);
     people.replaceChildren(
-      ...[...room.people, ...room.npcs, { key: "*", name: "다른 사람", avatar: "" }].map((p) =>
-        h("button", { type: "button", role: "radio", class: "pp-person", "aria-checked": String(pick.key === p.key), onclick: () => { pick = { ...pick, key: p.key, model: "" }; other.hidden = p.key !== "*"; drawPeople(); drawModels(); drawHistory(); drawLink(); } },
-          p.key === "*" ? h("span", { class: "pp-face pp-face-add" }, "+") : face(p), h("span", {}, p.name))),
-    );
-  drawPeople();
-  drawModels();
-  drawHistory();
-  drawLink();
-  stage.replaceChildren(
-    h("div", { class: "pp-start" },
-      h("h2", {}, "누구 휴대폰을 볼까요?"),
-      jobBox, people, other, link,
+      ...group(near.length ? `지금 방 · ${roomCalled(atRoom.name)}` : "", far.length ? near : [...near, anyone()]),
+      ...(far.length ? group(near.length ? "다른 방" : "", [...first, anyone()]) : []),
+      far.length > first.length ? h("button", { type: "button", class: "pp-top-btn pp-spread", onclick: () => { spread = true; showCrowd(); } }, `모두 보기 (${far.length}명)`) : "");
+  };
+  const rest = h("div", { class: "pp-rest" });
+  /** 고른 사람의 방을 읽고 그 아래 화면을 그린다. 읽는 동안에는 앞에 보이던 것을 흐리게 둔다. */
+  const drawRest = async (text = "") => {
+    const mine = pick;
+    if (room?.chatId !== pick.chatId) {
+      rest.inert = true;
+      if (!rest.childElementCount) rest.replaceChildren(h("p", { class: "pp-note" }, "방을 살펴보는 중…"));
+      let next = null;
+      try {
+        next = await roomFor(mine.chatId);
+      } catch (e) {
+        text = `방을 읽지 못했어요. ${e.message}`;
+      }
+      if (pick !== mine || !rest.isConnected) return;
+      rest.inert = false;
+      if (!next) return rest.replaceChildren(h("p", { class: "pp-error", role: "alert" }, text));
+      room = next;
+    }
+    rest.inert = false;
+    const { rooms } = chosen();
+    const where = rooms.length > 1 && h("select", { class: "pp-input", onchange: (e) => choose(chosen(), e.target.value) },
+      rooms.map((r) => h("option", { value: r.id }, `${roomCalled(r.name)} · ${r.mode === "conversation" ? "콘보" : "롤플"} · ${r.id === atRoom?.chatId ? "지금 방" : agoText(new Date(r.at))}`)));
+    if (where) where.value = room.chatId;
+    drawModels();
+    drawHistory();
+    drawLink();
+    rest.replaceChildren(
+      ...[pick.key === "*" && other, where && h("label", { class: "pp-field" }, pick.key === "*" ? "어느 방에 나오는 사람인가요?" : `어느 방의 ${josa(chosen().name, "을", "를")} 볼까요?`, where)].filter(Boolean),
+      link,
       h("h3", {}, "기종"), models,
       writerBox(),
-      h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paint, onchange: (e) => { settings.paint = e.target.checked; saveSettings(); } }), h("span", {}, "관계에 맞는 배경화면을 그림으로 뽑기", h("small", {}, "이 방의 삽화 연결로 새 그림을 한 장 그려요. 어울리는 삽화가 이미 있으면 그걸 써요."))),
+      h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paint, onchange: (e) => { settings.paint = e.target.checked; saveSettings(); } }), h("span", {}, "관계에 맞는 배경화면을 그림으로 뽑기", h("small", {}, "방에 정해 둔 삽화 연결로 새 그림을 한 장 그려요. 어울리는 삽화가 이미 있으면 그걸 써요."))),
       h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paintShots, onchange: (e) => { settings.paintShots = e.target.checked; saveSettings(); } }), h("span", {}, "앨범 사진도 열어 볼 때 그림으로 뽑기", h("small", {}, "사진을 누르면 그 한 장만 삽화 연결로 그려요. 이미 있는 삽화와 콘보방에서 주고받은 사진은 그대로 나와요."))),
-      message && h("p", { class: "pp-error", role: "alert" }, message),
+      ...(text ? [h("p", { class: "pp-error", role: "alert" }, text)] : []),
       h("button", { type: "button", class: "pp-go", onclick: () => void makePhone() }, "몰래 집어 들기"),
       h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 전에 본 휴대폰은 다시 봐도 무료예요."),
-      history),
-  );
+      history,
+    );
+    showJob();
+  };
+  stage.replaceChildren(h("div", { class: "pp-start" }, h("h2", {}, "누구 휴대폰을 볼까요?"), jobBox, find, people, rest));
+  showCrowd();
+  void drawRest(message);
   showJob();
 }
 
@@ -1286,7 +1459,7 @@ function showSettings() {
   };
   const painters = links.filter((c) => c.provider === "image_generation").map((c) => [c.id, linkName(c)]);
   stage.replaceChildren(h("div", { class: "pp-start" }, h("h2", {}, "설정"),
-    h("label", { class: "pp-field" }, "그림을 그릴 연결", choose("imageId", [["", "이 방의 삽화 연결"], ...painters])),
+    h("label", { class: "pp-field" }, "그림을 그릴 연결", choose("imageId", [["", "방에 정해 둔 삽화 연결"], ...painters])),
     h("label", { class: "pp-field" }, "휴대폰 속 언어", choose("language", [["auto", "캐릭터가 쓰는 언어 + 한국어 번역"], ["ko", "모두 한국어"]]))));
 }
 
@@ -1326,18 +1499,18 @@ async function makePhone() {
   const name = card?.name ?? (pick.key === "*" ? pick.other.trim() : pick.key.slice(1));
   if (!name) return showStart("누구의 휴대폰인지 이름을 써 주세요.");
   const connectionId = writerId(room);
-  if (!connectionId) return showStart("이 방에 연결이 없어요. 글을 쓸 AI 연결을 골라 주세요.");
+  if (!connectionId) return showStart("방에 정해 둔 연결이 없어요. 글을 쓸 AI 연결을 골라 주세요.");
   const key = card ? pick.key : `*${name}`;
   const here = room;
   const who = card ?? room.npcs.find((p) => p.key === key) ?? { key, name, card: null, avatar: "" };
   const cardMark = card ? hash([card.card.description, card.card.personality, card.card.scenario].join("|")) : 0;
   const before = personPeeks(room.chatId, key)[0];
   // 카드 설정이 바뀌었거나 다시 고르라고 하면 기종부터 새로 정한다.
-  const keep = before && before.card === cardMark && (!pick.model || pick.model === before.data.device.model) ? before.data.device : null;
+  const keep = before && before.card === cardMark && (pick.model ? pick.model === before.data.device.model : settled(before)) ? before.data.device : null;
   const forced = pick.model === "new" ? "" : pick.model || keep?.model || "";
   const writer = links.find((c) => c.id === connectionId);
   const picked = pick.key;
-  const job = { name, chatId: here.chatId, roomName: here.name || "이름 없는 방", model: forced, writer: writer && linkName(writer), began: Date.now(), box: null, stopped: false };
+  const job = { name, roomName: roomCalled(here.name), model: forced, writer: writer && linkName(writer), began: Date.now(), box: null, stopped: false };
   const done = () => { if (making === job) making = null; };
   job.stop = () => {
     job.stopped = true;
@@ -1347,7 +1520,7 @@ async function makePhone() {
     showJob();
   };
   making = job;
-  failed = null;
+  failed = "";
   hideNotice();
   showWait();
   showJob();
@@ -1368,15 +1541,15 @@ async function makePhone() {
     const raw = parseLoose(await ask(connectionId, buildPrompt({ room: base, person: who, log, memory, lore, scene, pictures, convos, earlier, device, setup: keep && before.data.setup, last: before ? lastSeen(before.data) : "", sly: before?.data.sly, language: settings.language })));
     const data = cleanPhone(raw, forced, pictures, convos, base.me.name);
     if (keep) data.device = { ...keep, wallpaper: data.device.wallpaper.same ? keep.wallpaper : data.device.wallpaper };
-    const next = { id: uid(), chatId: here.chatId, key, name, at: Date.now(), seen: false, card: cardMark, data };
+    const next = { id: uid(), chatId: here.chatId, key, name, at: Date.now(), seen: false, fit: true, card: cardMark, data };
     await keepPeek(next).catch((e) => marinara.log.warn("휴대폰 저장 실패", e));
     if (job.stopped) return;
     done();
     if (pick.key === picked) pick.model = "";
-    if (job.box.isConnected) holdPhone(next);
+    if (job.box.isConnected) void openPhone(next);
     else {
-      ready = { name, chatId: here.chatId, roomName: job.roomName, peek: next };
-      notify(here.chatId, `${josa(thingOf(next), "이", "가")} 다 됐어요`, `'${job.roomName}' 방에서 볼 수 있어요`);
+      ready = { roomName: job.roomName, peek: next };
+      notify(`${josa(thingOf(next), "이", "가")} 다 됐어요`);
     }
     const wall = data.device.wallpaper;
     if (settings.paint && !wall.img && wall.draw && data.device.model !== "letters") void paint([wall], next, here);
@@ -1384,10 +1557,10 @@ async function makePhone() {
     if (job.stopped || e.quiet) return;
     marinara.log.warn(e);
     done();
-    const text = `휴대폰을 열지 못했어요. ${e.message}.`;
+    const text = `${name}의 휴대폰을 열지 못했어요. ${e.message}.`;
     if (job.box.isConnected) return showStart(text);
-    failed = { chatId: here.chatId, text };
-    notify(here.chatId, `${name}의 휴대폰을 열지 못했어요`, `'${job.roomName}' 방에서 이유를 볼 수 있어요`);
+    failed = text;
+    notify(`${name}의 휴대폰을 열지 못했어요`);
   } finally {
     done();
     showJob();
@@ -1397,11 +1570,14 @@ async function makePhone() {
 // ---------- 휴대폰 ----------
 const isLetters = () => peek.data.device.model === "letters";
 const FOLDS = new Set(["flip", "folder", "letters"]);
-const OS = { slab: "new", flip: "new", grid: "one", gaming: "one", budget: "one", home: "old", qwerty: "keys", folder: "keys", letters: "paper" };
+/** 최신 아이폰에는 지문 자리가 없다. */
+const byFace = () => peek.data.setup.lock === "face" || peek.data.device.model === "slab";
+const maker = () => MAKER[peek.data.device.model] ?? "";
+const OS = { slab: "new", galaxy: "one", flip: "one", grid: "one", gaming: "one", budget: "one", home: "old", qwerty: "keys", folder: "keys", letters: "paper" };
 const labelOf = (app) => {
   const model = peek.data.device.model;
   if (app.startsWith("extra:")) return peek.data.extra[Number(app.slice(6))]?.app ?? "";
-  return (model === "letters" ? LETTER_LABELS[app] : model === "folder" ? FOLDER_LABELS[app] : null) ?? LABELS[app];
+  return { letters: LETTER_LABELS, folder: FOLDER_LABELS }[model]?.[app] ?? { iphone: IPHONE_LABELS, galaxy: GALAXY_LABELS }[maker()]?.[app] ?? LABELS[app];
 };
 function appsOf(data) {
   const has = { messages: data.messages, calls: data.calls, search: [...data.search, ...data.web.visits], videos: data.videos.history, sns: [...data.sns.accounts, ...data.sns.liked, ...data.sns.visited], voice: data.voice, notes: data.notes, photos: data.photos, calendar: data.calendar, music: data.music.tracks, pay: data.pay, alarms: data.alarms, places: data.places };
@@ -1416,6 +1592,8 @@ function holdPhone(old) {
     hideNotice();
   }
   peek = p;
+  const owner = crowd.find((x) => x.key === p.key && x.rooms.some((r) => r.id === p.chatId));
+  if (pick.chatId !== p.chatId || pick.id !== owner?.id) pick = { id: owner?.id ?? "*", key: owner?.key ?? "*", other: owner ? "" : p.name, model: "", chatId: p.chatId };
   person = [...room.people, ...room.npcs].find((x) => x.key === p.key) ?? { key: p.key, name: p.name, card: null, avatar: "" };
   const d = p.data.device;
   const [hh, mm] = p.data.status.time.split(":").map(Number);
@@ -1428,7 +1606,7 @@ function holdPhone(old) {
   draw();
   tickTimer = marinara.setInterval(() => {
     ui.minutes = (ui.minutes + 1) % 1440;
-    for (const el of stage.querySelectorAll("[data-clock]")) el.textContent = clock();
+    for (const el of stage.querySelectorAll("[data-clock]")) el.textContent = clock(el.dataset.clock);
   }, 60_000);
   showJob();
 }
@@ -1444,11 +1622,14 @@ function applyWall() {
   body.style.setProperty("--wall", shown ? photoUrl(w.img) : "none");
   body.toggleAttribute("data-picture", shown);
 }
-const clock = () => {
+/** part를 주면 시("h")나 분("m")만 두 자리로 쓴다. */
+const clock = (part) => {
   const hour = Math.floor(ui.minutes / 60);
-  return `${peek.data.setup.clock24 ? String(hour).padStart(2, "0") : hour % 12 || 12}:${String(ui.minutes % 60).padStart(2, "0")}`;
+  const two = (n) => String(n).padStart(2, "0");
+  const h12 = peek.data.setup.clock24 ? two(hour) : hour % 12 || 12;
+  return part === "h" ? two(h12) : part === "m" ? two(ui.minutes % 60) : `${h12}:${two(ui.minutes % 60)}`;
 };
-const clockEl = (cls) => h("span", { class: cls, "data-clock": "" }, clock());
+const clockEl = (cls, part = "") => h("span", { class: cls, "data-clock": part }, clock(part));
 
 let body = null;
 let screen = null;
@@ -1464,7 +1645,7 @@ function buildBody() {
   else if (d.model === "folder") parts.push(h("div", { class: "pp-lid" }, h("div", { class: "pp-ear", "aria-hidden": "true" }), screen), h("div", { class: "pp-hinge", "aria-hidden": "true" }), folderKeys());
   else parts.push(screen, d.model !== "letters" && h("i", { class: "pp-cam", "aria-hidden": "true" }), d.model === "flip" && h("i", { class: "pp-crease", "aria-hidden": "true" }));
   body = h("div", {
-    class: "pp-phone", "data-device": d.model, "data-os": OS[d.model], "data-case": d.case, "data-dark": dark ? "" : null, "data-crack": d.crack ? "" : null, "data-home": peek.data.setup.home, "data-clock-font": peek.data.setup.clockFont, "data-nobadge": peek.data.setup.badges ? null : "",
+    class: "pp-phone", "data-device": d.model, "data-os": OS[d.model], "data-maker": MAKER[d.model] ?? null, "data-case": d.case, "data-dark": dark ? "" : null, "data-crack": d.crack ? "" : null, "data-home": peek.data.setup.home, "data-clock-font": peek.data.setup.clockFont, "data-nobadge": peek.data.setup.badges ? null : "",
     vars: { "--zoom": TEXT_ZOOM[peek.data.setup.text], "--body": d.color, "--body-hi": mix(d.color, "#ffffff", 0.35), "--body-lo": mix(d.color, "#000000", 0.4), "--body-ink": inkOn(d.color), "--case": d.caseColor, "--wall-color": pastel(a, black), "--wall-ink": black ? "#f4f5f7" : mix(a, "#1b1e25", 0.78) },
   }, ...parts.filter(Boolean), d.crack && d.model !== "letters" && crack(), d.strap && d.model !== "letters" && h("span", { class: "pp-strap", title: d.strap }, h("i", {}), h("b", {}, d.strap)));
   stage.replaceChildren(body);
@@ -1577,18 +1758,26 @@ function draw(motion = "") {
 }
 
 function statusBar() {
-  const { status: { battery }, setup } = peek.data;
+  const { status: { battery }, setup, notifications } = peek.data;
+  const kind = maker();
   const bars = h("span", { class: "pp-bars" }, h("i", {}), h("i", {}), h("i", {}), h("i", {}));
-  const cell = h("span", { class: `pp-batt${battery <= 20 ? " low" : ""}${setup.saver ? " saver" : ""}`, vars: { "--level": `${battery}%` } }, h("i", {}));
-  return h("div", { class: "pp-status" }, clockEl("pp-sclock"), h("span", { class: "pp-sright" }, setup.dnd && glyph("moon"), setup.sound === "silent" && glyph("mute"), setup.sound === "vibrate" && glyph("vibrate"), ...(setup.airplane ? [glyph("plane")] : [bars, h("span", { class: "pp-net" }, "LTE")]), cell, h("span", { class: "pp-pct" }, `${battery}%`)));
+  const cell = h("span", { class: `pp-batt${battery <= 20 ? " low" : ""}${setup.saver ? " saver" : ""}`, "data-n": battery, vars: { "--level": `${battery}%` } }, h("i", {}));
+  const net = kind === "iphone" ? [bars, line("wifi")] : kind === "galaxy" ? [line("wifi"), bars] : [bars, h("span", { class: "pp-net" }, "LTE")];
+  // 갤럭시는 시계 옆에 온 알림이 작은 그림으로 쌓인다.
+  const left = kind === "galaxy" ? h("span", { class: "pp-sleft" }, clockEl("pp-sclock"), notifications.length > 0 && [glyph("messages"), h("i", {})]) : clockEl("pp-sclock");
+  return h("div", { class: "pp-status" }, left, h("span", { class: "pp-sright" }, setup.dnd && glyph("moon"), setup.sound === "silent" && glyph("mute"), setup.sound === "vibrate" && glyph("vibrate"), ...(setup.airplane ? [glyph("plane")] : net), cell, h("span", { class: "pp-pct" }, `${battery}%`)));
 }
 function navBar() {
   const { model } = peek.data.device;
   if (!ui.unlocked && model !== "folder") return null;
-  if (model === "grid" || model === "budget")
-    return h("div", { class: "pp-nav3" }, h("button", { type: "button", "data-skip": "", "aria-label": "뒤로", class: "pp-n-back", onclick: goBack }), h("button", { type: "button", "data-skip": "", "aria-label": "홈", class: "pp-n-home", onclick: goHome }), h("i", { class: "pp-n-recent", "aria-hidden": "true" }));
+  if (OS[model] === "one") {
+    const back = h("button", { type: "button", "data-skip": "", "aria-label": "뒤로", class: "pp-n-back", onclick: goBack });
+    const home = h("button", { type: "button", "data-skip": "", "aria-label": "홈", class: "pp-n-home", onclick: goHome });
+    const recent = h("i", { class: "pp-n-recent", "aria-hidden": "true" });
+    return h("div", { class: "pp-nav3" }, maker() === "galaxy" ? [recent, home, back] : [back, home, recent]);
+  }
   if (model === "folder") return h("div", { class: "pp-softbar", "aria-hidden": "true" }, h("span", {}, ui.unlocked ? "메뉴" : "메뉴"), h("span", {}, "확인"), h("span", {}, "뒤로"));
-  if (model === "slab" || model === "flip" || model === "gaming") return h("button", { type: "button", "data-skip": "", class: "pp-homebar", "aria-label": "홈으로", onclick: goHome }, h("i", {}));
+  if (model === "slab") return h("button", { type: "button", "data-skip": "", class: "pp-homebar", "aria-label": "홈으로", onclick: goHome }, h("i", {}));
   return null;
 }
 
@@ -1609,8 +1798,17 @@ const ICONS = {
   voice: { tone: ["#9b8af5", "#6a55dc"], mark: (c) => `<path fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" d="M13.500 27.500v5M19 22.500v15M24.500 17v26M30 24v12M35.500 19.500v21M41 25v10M46.500 28v4"/>` },
   settings: { tone: ["#a9aeb8", "#757b86"], mark: (c) => `<g transform="translate(14 14) scale(1.333)" fill="${c}">${GLYPHS.settings}</g>` },
 };
+/** 갤럭시의 아이콘: 무늬 없는 한 가지 색에 흰 기호 */
+const big = (name) => (c) => `<g transform="translate(14 14) scale(1.333)" fill="${c}">${GLYPHS[name]}</g>`;
+const FLAT = {
+  calls: ["#2fbe6c"], messages: ["#ffd83a", ICONS.messages.mark, "#3a2818"], sns: ["#e4548c", ICONS.sns.mark], music: ["#8b5cf0", ICONS.music.mark], pay: ["#3b7cf0"], places: ["#2fae86"], settings: ["#7a869a"], voice: ["#f0564f", big("mic")],
+  search: ["#6f63ee", (c, bg) => `<circle cx="30" cy="30" r="11.5" fill="${c}"/><g transform="rotate(-28 30 30)" fill="none"><path stroke="${bg}" stroke-width="7" d="M17 31.500c6 4 20 4 26 0"/><ellipse cx="30" cy="30" rx="20" ry="6" stroke="${c}" stroke-width="2.800" stroke-dasharray="46 22 60"/></g>`],
+  photos: ["#f0527e", (c, bg) => `${[0, 72, 144, 216, 288].map((r) => `<ellipse cx="30" cy="20.500" rx="6.800" ry="8.500" fill="${c}" transform="rotate(${r} 30 30)"/>`).join("")}<circle cx="30" cy="30" r="4.200" fill="${bg}"/>`],
+  notes: ["#ff7d48", (c, bg) => `<rect x="17" y="14" width="26" height="32" rx="5" fill="${c}"/><path stroke="${bg}" stroke-width="2.600" stroke-linecap="round" d="M23 24h14M23 30.500h14M23 37h8"/>`],
+  alarms: ["#46568f", (c) => `<circle cx="30" cy="30" r="15" fill="none" stroke="${c}" stroke-width="3"/><path fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M30 21.500V30l6 4"/>`],
+};
 let iconCount = 0;
-/** 앱 아이콘 하나. look: color(밝은 화면), dark(어두운 화면), white(흰 바탕에 색 기호) */
+/** 앱 아이콘 하나. look: color(아이폰), flat(갤럭시), dark(어두운 화면), white(흰 바탕에 색 기호) */
 function iconArt(app, look, extra) {
   const id = `pp-i${iconCount++}`;
   const fade = (key, [a, b]) => `<linearGradient id="${key}" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
@@ -1618,6 +1816,11 @@ function iconArt(app, look, extra) {
   const night = look === "dark";
   const paper = night ? ["#2d2f35", "#1a1b1f"] : ["#ffffff", "#f6f6f8"];
   const ink = night ? "#ffffff" : "#1d1e22";
+  if (look === "flat" && app !== "videos") {
+    if (app === "calendar") return svg(["#21b3a0", "#21b3a0"], `<path fill="#ffffff" d="M16 13h28a5 5 0 0 1 5 5v26a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5V18a5 5 0 0 1 5-5z"/><text x="30" y="40.500" text-anchor="middle" font-size="25" font-weight="600" fill="#21b3a0">${dayOf(peek.data.status.date)?.day ?? 1}</text>`);
+    const [bg, mark = big(GLYPHS[app] ? app : GLYPHS[extra?.glyph] ? extra.glyph : "star"), on = "#ffffff"] = FLAT[app] ?? [extra?.color ?? "#7c8aa5"];
+    return svg([bg, bg], mark(on, bg));
+  }
   if (app === "calendar") {
     const day = dayOf(peek.data.status.date);
     return svg(paper, `<text x="30" y="18" text-anchor="middle" font-size="10.500" font-weight="700" fill="#f2554b">${day?.week ? `${day.week}요일` : "일정"}</text><text x="30" y="46.500" text-anchor="middle" font-size="29" font-weight="400" fill="${ink}">${day?.day ?? 1}</text>`);
@@ -1645,6 +1848,7 @@ function dayOf(text) {
 
 // 선으로 그린 작은 단추 그림
 const LINES = {
+  wifi: "M3 9.200a13 13 0 0 1 18 0M6.200 12.800a8.400 8.400 0 0 1 11.600 0M9.500 16.300a3.800 3.800 0 0 1 5 0M12 19.300v.1",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400",
   moon: "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z",
   plus: "M12 5v14M5 12h14", smile: "M12 3.500a8.500 8.500 0 1 1 0 17 8.500 8.500 0 0 1 0-17zM8.500 14c1.800 2.300 5.200 2.300 7 0M9 9.800v.4M15 9.800v.4", send: "M12 19V5.500M6 11l6-6 6 6", menu: "M4.500 7h15M4.500 12h15M4.500 17h15", more: "M5.500 12h.1M12 12h.1M18.500 12h.1",
@@ -1702,14 +1906,22 @@ function lockView() {
     draw("in");
   };
   if (device.model === "folder") return homeView();
+  const kind = maker();
+  const tip = { pin: "눌러서 열기", pattern: "눌러서 패턴 그리기", face: "얼굴로 잠겨 있어요", none: "잠겨 있지 않아요" }[setup.lock];
+  const locked = setup.lock !== "none";
+  const foot = kind === "galaxy"
+    ? [h("i", { "aria-hidden": "true" }, glyph("calls")), h("span", { class: "pp-lock-tip" }, locked && glyph(setup.lock === "face" ? "visitor" : "finger"), tip), h("i", { "aria-hidden": "true" }, glyph("camera"))]
+    : [h("i", { "aria-hidden": "true" }, line("torch")), h("span", { class: "pp-lock-tip" }, locked && kind !== "iphone" && glyph("lock"), tip), h("i", { "aria-hidden": "true" }, line("shutter"))];
   if (!ui.pad)
     return h("div", { class: "pp-lock" },
       h("button", { type: "button", class: "pp-lock-face", "aria-label": "잠금 화면 열기", onclick: () => { if (setup.lock === "none") return unlock(); ui.pad = true; draw("in"); } },
-        h("span", { class: "pp-lock-date" }, status.date), clockEl("pp-lock-clock"), h("span", { class: "pp-lock-notes" }, notifications.map((n) => noteCard(hushed(n)))),
-        h("span", { class: "pp-lock-foot" }, h("i", { "aria-hidden": "true" }, line("torch")), h("span", { class: "pp-lock-tip" }, setup.lock !== "none" && glyph("lock"), { pin: "눌러서 열기", pattern: "눌러서 패턴 그리기", face: "얼굴로 잠겨 있어요", none: "잠겨 있지 않아요" }[setup.lock]), h("i", { "aria-hidden": "true" }, line("shutter")))));
-  const borrow = h("button", { type: "button", class: "pp-finger", onclick: unlock }, glyph(setup.lock === "face" ? "visitor" : "finger"), setup.lock === "face" ? `잠든 ${peek.name}의 얼굴에 비추기` : `잠든 ${peek.name}의 손가락 빌리기`);
+        kind === "iphone" && locked && h("span", { class: "pp-lock-shut", "aria-hidden": "true" }, glyph("lock")), h("span", { class: "pp-lock-date" }, status.date),
+        device.model === "galaxy" ? h("span", { class: "pp-lock-clock pp-stack" }, clockEl("", "h"), clockEl("", "m")) : clockEl("pp-lock-clock"),
+        h("span", { class: "pp-lock-notes" }, notifications.map((n) => noteCard(hushed(n)))), h("span", { class: "pp-lock-foot" }, foot)));
+  const borrow = h("button", { type: "button", class: "pp-finger", onclick: unlock }, glyph(byFace() ? "visitor" : "finger"), byFace() ? `잠든 ${peek.name}의 얼굴에 비추기` : `잠든 ${peek.name}의 손가락 빌리기`);
   if (setup.lock === "pattern")
     return h("div", { class: "pp-lock pp-pin" }, h("p", { class: "pp-pin-title" }, ui.wrong ? "패턴이 맞지 않아요" : "패턴을 그려서 잠금 풀기"), lock.hint && h("p", { class: "pp-pin-hint" }, `액정에 남은 손자국: ${lock.hint}`), patternPad(lock.pin, unlock), borrow);
+  const pass = "비밀번호";
   const dots = h("div", { class: "pp-dots", role: "status", "aria-label": `${ui.typed.length}자리 입력함` }, [0, 1, 2, 3].map((i) => h("i", { class: i < ui.typed.length ? "on" : null })));
   const press = (n) => {
     ui.typed += n;
@@ -1721,7 +1933,7 @@ function lockView() {
     screen.querySelector(".pp-dots")?.classList.add("pp-shake");
   };
   return h("div", { class: "pp-lock pp-pin" },
-    h("p", { class: "pp-pin-title" }, ui.wrong ? "비밀번호가 아니에요" : setup.lock === "face" ? "얼굴을 알아보지 못했어요. 비밀번호 입력" : "비밀번호 입력"), dots,
+    h("p", { class: "pp-pin-title" }, ui.wrong ? `${pass}가 아니에요` : setup.lock === "face" ? `얼굴을 알아보지 못했어요. ${pass} 입력` : `${pass} 입력`), dots,
     lock.hint && h("p", { class: "pp-pin-hint" }, `짐작 가는 숫자: ${lock.hint}`),
     h("div", { class: "pp-pins" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "←"].map((n) => (n ? h("button", { type: "button", class: n === "←" ? "pp-del" : null, onclick: () => { if (n === "←") { ui.typed = ui.typed.slice(0, -1); draw(); } else press(n); }, "aria-label": n === "←" ? "지우기" : n }, n === "←" ? "지우기" : n) : h("i", {})))),
     borrow);
@@ -1766,7 +1978,7 @@ function iconBox(app) {
   const { model } = peek.data.device;
   const box = h("span", { class: "pp-icon" });
   if (model === "qwerty" || model === "letters") box.append(glyph(extra?.glyph ?? ((isLetters() && LETTER_GLYPHS[app]) || app)));
-  else box.innerHTML = iconArt(app, model === "gaming" ? "dark" : model === "budget" ? "white" : "color", extra);
+  else box.innerHTML = iconArt(app, model === "gaming" ? "dark" : model === "budget" ? "white" : maker() === "galaxy" ? "flat" : "color", extra);
   return box;
 }
 function appIcon(app) {
@@ -1798,18 +2010,25 @@ function homeView() {
   const event = data.calendar[0];
   const day = dayOf(data.status.date);
   const shot = shelves().open.map((i) => data.photos[i]).find((p) => p.img);
+  const kind = maker();
   const widget =
-    model === "slab" || model === "flip"
+    model === "slab"
       ? h("div", { class: "pp-widgets" },
           h("button", { type: "button", class: "pp-widget", onclick: () => go(data.calendar.length ? "calendar" : "settings") }, h("small", {}, day?.week ? `${day.week}요일` : data.status.date), day && h("strong", {}, day.day), h("span", {}, event ? [h("b", {}, event.title), event.date] : "오늘은 일정이 없어요")),
           shot
             ? photoOn(h("button", { type: "button", class: "pp-widget pp-w-photo", "aria-label": `사진: ${shot.caption}`, onclick: () => go("photos") }), shot, true)
             : h("button", { type: "button", class: "pp-widget", onclick: () => go("notes") }, h("small", {}, "메모"), h("em", {}, data.notes.find((n) => !n.locked)?.title ?? `배터리 ${data.status.battery}%`), h("span", {}, data.notes.find((n) => !n.locked)?.body.split("\n")[0] ?? "")))
-      : model !== "home" && h("div", { class: "pp-bigclock" }, clockEl(""), h("span", {}, data.status.date));
-  return h("div", { class: "pp-home" }, home !== "minimal" && widget, h("div", { class: "pp-apps" }, folder, rest.map(appIcon)), home === "tidy" && model === "grid" && h("div", { class: "pp-fakesearch", "aria-hidden": "true" }, line("find"), "검색"), h("div", { class: "pp-dock" }, dock.map(appIcon)));
+      : kind === "galaxy"
+        ? h("button", { type: "button", class: "pp-gcard", onclick: () => go(event ? "calendar" : "settings") }, h("span", {}, clockEl(""), h("small", {}, data.status.date)), h("span", {}, event ? [h("small", {}, event.date), h("b", {}, event.title)] : h("small", {}, "오늘은 일정이 없어요")))
+        : model !== "home" && h("div", { class: "pp-bigclock" }, clockEl(""), h("span", {}, data.status.date));
+  const above = model === "slab" ? h("span", { class: "pp-isearch", "aria-hidden": "true" }, line("find"), "검색") : kind === "galaxy" && h("span", { class: "pp-gpages", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {}));
+  return h("div", { class: "pp-home pp-decked" },
+    h("div", { class: "pp-deck" }, home !== "minimal" && widget, home !== "minimal" && kind === "galaxy" && h("div", { class: "pp-gsearch", "aria-hidden": "true" }, line("find"), h("span", {}, "검색"), glyph("mic")), h("div", { class: "pp-apps" }, folder, rest.map(appIcon))),
+    above, h("div", { class: "pp-dock" }, dock.map(appIcon)));
 }
 
 // ---------- 앱 화면 ----------
+const onceMore = () => (byFace() ? "얼굴에 한 번 더 비추기" : "손가락 한 번 더 빌리기");
 const page = (title, kids, { cls = "", end = false, foot = null, sub = "", big = false, right = null } = {}) =>
   h("div", { class: `pp-page ${cls}${big ? " pp-has-big" : ""}`.trim() },
     h("div", { class: "pp-bar" }, h("button", { type: "button", class: "pp-back", "aria-label": "뒤로", onclick: goBack }, glyph("back")), h("span", { class: "pp-bar-title" }, title), right ?? h("i", {})),
@@ -2047,7 +2266,7 @@ const VIEWS = {
   note(i) {
     const n = peek.data.notes[i];
     if (n.locked && !ui.opened.has(`n${i}`))
-      return page(labelOf("notes"), h("div", { class: "pp-locked" }, glyph("lock"), h("b", {}, isLetters() ? "끈으로 묶여 있어요" : "이 메모는 잠겨 있어요"), h("button", { type: "button", onclick: () => { ui.opened.add(`n${i}`); draw(); } }, isLetters() ? "끈 풀기" : `손가락 한 번 더 빌리기`)));
+      return page(labelOf("notes"), h("div", { class: "pp-locked" }, glyph("lock"), h("b", {}, isLetters() ? "끈으로 묶여 있어요" : "이 메모는 잠겨 있어요"), h("button", { type: "button", onclick: () => { ui.opened.add(`n${i}`); draw(); } }, isLetters() ? "끈 풀기" : onceMore())));
     return page(labelOf("notes"), h("article", { class: "pp-paper" }, h("h4", {}, n.title, trText(n.titleTr)), n.time && h("small", {}, n.time), noteBody(n.body), n.tr && settings.showTr && h("div", { class: "pp-tr" }, noteBody(n.tr))), { cls: "pp-notepage", right: tools("share", "more") });
   },
   photos() {
@@ -2070,7 +2289,7 @@ const VIEWS = {
     const a = shelves().folders.find((x) => x.key === key);
     if (!a) return page(labelOf("photos"), h("p", { class: "pp-empty" }, "앨범이 없어요"));
     if (a.locked && !ui.opened.has(`a${a.name}`))
-      return page(a.name, h("div", { class: "pp-locked" }, glyph("lock"), h("b", {}, isLetters() ? "끈으로 묶여 있어요" : "이 앨범은 잠겨 있어요"), h("button", { type: "button", onclick: () => { ui.opened.add(`a${a.name}`); draw(); } }, isLetters() ? "끈 풀기" : "손가락 한 번 더 빌리기")));
+      return page(a.name, h("div", { class: "pp-locked" }, glyph("lock"), h("b", {}, isLetters() ? "끈으로 묶여 있어요" : "이 앨범은 잠겨 있어요"), h("button", { type: "button", onclick: () => { ui.opened.add(`a${a.name}`); draw(); } }, isLetters() ? "끈 풀기" : onceMore())));
     return page(a.name, a.items.length ? [photoGrid(a.items), drawAll(a.items)] : h("p", { class: "pp-empty" }, isLetters() ? "그림이 없어요" : "사진이 없어요"), { cls: "pp-album", right: tools("more") });
   },
   photo(i) {
@@ -2117,12 +2336,18 @@ const VIEWS = {
   },
   settings() {
     const { device, setup, settings: rows, usage, status } = peek.data;
-    const say = (title, value, icon, color) => row({ lead: icon && h("span", { class: "pp-chip", vars: { "background-color": color } }, line(icon)), title, end: h("small", {}, value) });
+    const kind = maker();
+    const value = (v) => (kind === "galaxy" ? { sub: h("span", { class: "pp-gval" }, v) } : { end: h("small", {}, v, kind === "iphone" && line("right")) });
+    const say = (title, v, icon, color) => row({ lead: icon && h("span", { class: "pp-chip", vars: { "background-color": color } }, line(icon)), title, ...value(v) });
+    const [sound, dnd, lock, preview, text, saver] = {
+      iphone: ["사운드 및 햅틱", "집중 모드", device.model === "home" ? "지문과 비밀번호" : "얼굴 인식과 비밀번호", "알림 미리보기", "텍스트 크기", "저전력 모드"],
+      galaxy: ["소리 및 진동", "방해 금지", "잠금화면 및 보안", "잠금화면 알림 내용", "글자 크기", "절전 모드"],
+    }[kind] ?? ["소리", "방해 금지", "화면 잠금", "잠금 화면 알림 내용", "글자 크기", "절전 중"];
     return page(labelOf("settings"), [
       h("div", { class: "pp-list pp-about" }, face(person, "pp-ava"), h("span", {}, h("b", {}, isLetters() ? `${peek.name}의 편지함` : `${peek.name}의 ${deviceLabel(device.model)}`), device.why && h("small", {}, device.why))),
-      !isLetters() && inset([say("소리", SETUP.sound[setup.sound], "sound", "#f2556f"), say("방해 금지", setup.dnd ? "켜짐" : "꺼짐", "moonline", "#6a68dc"), say("화면 잠금", SETUP.lock[setup.lock], "lockline", "#41b96a"), say("잠금 화면 알림 내용", setup.preview ? "보이기" : "숨기기", "bell", "#f29a38"), say("글자 크기", SETUP.text[setup.text], "text", "#3f8df0"), setup.airplane && say("비행기 모드", "켜짐", "send", "#f29a38"), say("배터리", `${status.battery}%${setup.saver ? " · 절전 중" : ""}`, "battery", "#41b96a")]),
+      !isLetters() && inset([say(sound, SETUP.sound[setup.sound], "sound", "#f2556f"), say(dnd, setup.dnd ? "켜짐" : "꺼짐", "moonline", "#6a68dc"), say(lock, SETUP.lock[setup.lock], "lockline", "#41b96a"), say(preview, setup.preview ? "보이기" : "숨기기", "bell", "#f29a38"), say(text, SETUP.text[setup.text], "text", "#3f8df0"), setup.airplane && say("비행기 모드", "켜짐", "send", "#f29a38"), say("배터리", `${status.battery}%${setup.saver ? ` · ${saver}` : ""}`, "battery", "#41b96a")]),
       !isLetters() && inset([row({ lead: photoOn(h("span", { class: "pp-wallthumb" }), device.wallpaper, true), title: "배경화면", sub: [device.wallpaper.why, device.wallpaper.hide && "잠금 화면에는 안 보이게 해 둠"].filter(Boolean).join(" · ") }), paintButton([device.wallpaper], device.wallpaper.img ? "배경화면 다시 뽑기" : "배경화면 그림으로 뽑기")]),
-      rows.length > 0 && inset(rows.map((x) => row({ title: x.name, tr: trText(x.tr), end: h("small", {}, x.value) }))),
+      rows.length > 0 && inset(rows.map((x) => row({ title: x.name, tr: trText(x.tr), ...value(x.value) }))),
       usage.length > 0 && h("h5", {}, isLetters() ? "자주 꺼내 본 것" : "오늘 사용한 시간"),
       usage.length > 0 && inset(usage.map((u) => say(u.app, u.time))),
       device.strap && inset([say(isLetters() ? "함께 든 것" : "달려 있는 것", device.strap)]),
@@ -2289,12 +2514,28 @@ function caughtText() {
   const tail = ui.sent ? ` ${name}인 척 ${quote(ui.sent)}에게 보낸 답장이 화면에 그대로 남아 있었다.` : !seen ? "" : isLetters() ? ` 손에는 ${josa(seen, "이", "가")} 들려 있었다.` : ` 화면에는 ${josa(seen, "이", "가")} 그대로 떠 있었다.`;
   return `*${name}의 ${josa(thing, "을", "를")} 몰래 들여다보다가, 어느새 앞에 서 있던 ${josa(name, "과", "와")} 눈이 마주쳤다.${tail}*`;
 }
-function caught() {
-  const text = caughtText();
-  const box = [...document.querySelectorAll('textarea[data-chat-composer="true"]')].find((el) => el.dataset.chatId === peek.chatId && !el.disabled && !el.readOnly);
+/** 그 휴대폰 방의 입력창. 다른 화면에 있으면 먼저 그 방으로 간다. */
+async function composerOf(chatId) {
+  const look = () => [...document.querySelectorAll('textarea[data-chat-composer="true"]')].find((el) => el.dataset.chatId === chatId && !el.disabled && !el.readOnly);
+  if (look()) return look();
+  const chat = globalThis.__MARINARA_HOST__?.stores?.chat?.getState?.();
+  if (activeChatId() === chatId || !chat?.setActiveChatId) return null;
+  chat.setActiveChatId(chatId);
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => marinara.setTimeout(r, 120));
+    // 방을 옮기면 쓰다 만 글이 먼저 채워지므로 한 박자 뒤에 넣는다.
+    if (look()) return new Promise((r) => marinara.setTimeout(() => r(look()), 250));
+  }
+  return null;
+}
+async function caught(e) {
+  const text = caughtText(), mine = peek;
+  e.currentTarget.disabled = true;
+  const box = await composerOf(mine.chatId);
+  if (peek !== mine) return;
   if (!box) {
     const area = h("textarea", { class: "pp-input", rows: "4", readonly: true, value: text });
-    stage.replaceChildren(h("div", { class: "pp-start" }, h("h2", {}, "들켰어요"), h("p", { class: "pp-note" }, "입력창을 찾지 못했어요. 아래 글을 복사해서 보내 주세요."), area));
+    stage.replaceChildren(h("div", { class: "pp-start" }, h("h2", {}, "들켰어요"), h("p", { class: "pp-note" }, `아래 글을 복사해서 '${roomCalled(room.name)}' 방에 보내 주세요.`), area));
     area.select();
     return;
   }
@@ -2315,14 +2556,13 @@ const onKey = (e) => {
 window.addEventListener("keydown", onKey, true);
 
 const rooms = new Map();
-let watched;
+let watched; // 지금 열려 있는 방. 게임 방에서만 단추를 숨긴다.
 async function watchRoom() {
   const id = activeChatId();
   if (document.hidden || id === watched) return;
   watched = id;
+  if (!id) return void (launcher.hidden = false);
   launcher.hidden = true;
-  showJob();
-  if (!id) return;
   if (!rooms.has(id)) rooms.set(id, api(`/chats/${encodeURIComponent(id)}`).then((c) => c?.mode !== "game", () => { rooms.delete(id); return false; }));
   const show = await rooms.get(id);
   if (watched === id) launcher.hidden = !show;

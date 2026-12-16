@@ -238,6 +238,7 @@
 .pp-people {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 6px;
   margin: 0 -8px;
 }
@@ -256,6 +257,28 @@
 .pp-root .pp-person[aria-checked="true"] {
   background: var(--ui-chip);
   font-weight: 600;
+}
+.pp-person > :not(.pp-face) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pp-person small {
+  margin-top: -6px;
+  color: var(--ui-sub);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.pp-crowd,
+.pp-rest {
+  display: contents;
+}
+.pp-rest[inert] > * {
+  opacity: 0.35;
+}
+.pp-root .pp-spread {
+  align-self: center;
 }
 .pp-face,
 .pp-ava,
@@ -328,11 +351,19 @@
   border-radius: 3px;
   background: #3a3d45;
 }
+.pp-mini-slab {
+  border-radius: 9px;
+}
+.pp-mini-galaxy {
+  border-radius: 3px;
+  background: #cfe6e2;
+}
 .pp-mini-grid {
-  border-radius: 5px;
+  border-radius: 7px;
+  border-bottom-width: 4px;
   background: #d5ebdc;
 }
-.pp-mini-grid::after {
+:is(.pp-mini-galaxy, .pp-mini-grid)::after {
   top: 3px;
   left: 10px;
   width: 4px;
@@ -625,7 +656,7 @@
 .pp-phone[data-picture] .pp-screen:not(.pp-inapp) {
   text-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
 }
-.pp-phone[data-picture] :is(.pp-widget, .pp-notif, .pp-banner, .pp-fakesearch, .pp-cover-note, .pp-icon-wrap) {
+.pp-phone[data-picture] :is(.pp-widget, .pp-notif, .pp-banner, .pp-cover-note, .pp-icon-wrap) {
   text-shadow: none;
 }
 .pp-screen.pp-inapp {
@@ -979,6 +1010,25 @@
   padding: 14px 20px 2px;
   overflow: auto;
   scrollbar-width: none;
+}
+/* 앱이 많으면 이 칸만 움직이고, 맨 아래 줄은 늘 보인다 */
+.pp-home.pp-decked {
+  padding-top: 0;
+  overflow: hidden;
+}
+.pp-deck {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0 -20px;
+  padding: 14px 20px 4px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.pp-deck > * {
+  flex: none;
 }
 .pp-apps {
   display: grid;
@@ -1954,22 +2004,19 @@
 .pp-phone[data-home="minimal"] .pp-apps {
   margin-top: auto;
 }
-.pp-phone[data-home="minimal"] .pp-apps + .pp-dock {
-  margin-top: 0;
-}
 .pp-phone[data-home="minimal"]:is([data-os="new"], [data-os="one"], [data-os="old"]) .pp-app-name {
   display: none;
 }
-.pp-phone[data-home="easy"]:is([data-os="new"], [data-os="one"], [data-os="old"]) .pp-home > .pp-apps {
+.pp-phone[data-home="easy"]:is([data-os="new"], [data-os="one"], [data-os="old"]) .pp-deck > .pp-apps {
   --icon: 78px;
   grid-template-columns: repeat(3, 1fr);
 }
-.pp-phone[data-home="easy"]:is([data-os="new"], [data-os="one"], [data-os="old"]) .pp-home > .pp-apps .pp-app-name {
+.pp-phone[data-home="easy"]:is([data-os="new"], [data-os="one"], [data-os="old"]) .pp-deck > .pp-apps .pp-app-name {
   font-size: 16px;
   font-weight: 600;
 }
 
-/* ---------- 펀치홀 폰 · 게이밍폰 · 보급형 폰 ---------- */
+/* ---------- 안드로이드 공통(갤럭시, 게이밍폰, 보급형 폰) ---------- */
 .pp-phone[data-os="one"] {
   --rad: 34px;
   --edge: 7px;
@@ -2070,23 +2117,6 @@
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
-.pp-fakesearch {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: auto;
-  padding: 12px 18px;
-  border-radius: 99px;
-  background: var(--plate);
-  color: var(--plate-fg);
-}
-.pp-fakesearch .pp-g {
-  font-size: 19px;
-}
-.pp-fakesearch + .pp-dock {
-  margin-top: 0;
-}
 [data-os="one"] .pp-dock,
 .pp-phone[data-os="one"][data-picture] .pp-dock {
   padding: 0 8px 8px;
@@ -2128,6 +2158,26 @@
 .pp-n-recent::before {
   border-width: 0 1.8px;
   background: linear-gradient(currentColor, currentColor) center / 1.8px 100% no-repeat;
+}
+/* 갤럭시가 아닌 안드로이드: 세모, 동그라미, 네모 */
+.pp-phone:not([data-maker]) .pp-n-home::before {
+  border-radius: 50%;
+}
+.pp-phone:not([data-maker]) .pp-n-back::before {
+  width: 0;
+  height: 0;
+  border: 8px solid transparent;
+  border-right: 13px solid currentColor;
+  border-left: 0;
+  rotate: none;
+}
+.pp-phone:not([data-maker]) .pp-n-recent::before {
+  border-width: 1.8px;
+  border-radius: 3px;
+  background: none;
+}
+[data-device="gaming"] .pp-nav3 {
+  color: var(--neon);
 }
 
 /* 게이밍폰: 검은 화면에 색 하나 */
@@ -2179,22 +2229,6 @@
 }
 
 /* ---------- 접는 폰 ---------- */
-.pp-phone[data-device="flip"] {
-  --rad: 42px;
-  --edge: 8px;
-  --w: 352px;
-  --hgt: 800px;
-  --bar-h: 44px;
-  --icon-r: 50%;
-}
-[data-device="flip"] .pp-cam {
-  top: 19px;
-  width: 13px;
-  height: 13px;
-}
-[data-device="flip"] .pp-status {
-  padding: 4px 26px 0;
-}
 .pp-crease {
   position: absolute;
   z-index: 6;
@@ -2259,7 +2293,439 @@
   font-weight: 500;
 }
 
-/* ---------- 홈버튼 폰 ---------- */
+/* ---------- 아이폰 ---------- */
+.pp-phone[data-maker="iphone"] .pp-batt {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: linear-gradient(90deg, currentColor var(--level), color-mix(in srgb, currentColor 38%, transparent) var(--level));
+}
+.pp-phone[data-maker="iphone"] .pp-batt i {
+  display: none;
+}
+.pp-phone[data-maker="iphone"] .pp-batt::after {
+  right: -3px;
+  top: 5px;
+}
+.pp-phone[data-maker="iphone"] .pp-batt::before {
+  content: attr(data-n);
+  color: var(--batt-ink, #ffffff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-shadow: none;
+}
+.pp-phone[data-picture] .pp-screen,
+.pp-phone[data-dark] .pp-inapp {
+  --batt-ink: #17181c;
+}
+.pp-phone[data-picture]:not([data-dark]) .pp-inapp {
+  --batt-ink: #ffffff;
+}
+.pp-phone[data-maker="iphone"] .pp-batt.saver {
+  color: #f2b51d;
+}
+.pp-phone[data-maker="iphone"] .pp-batt.low {
+  --batt-ink: #ffffff;
+  color: #f0483e;
+}
+.pp-lock-shut {
+  margin-bottom: 8px;
+  font-size: 20px;
+}
+.pp-root .pp-isearch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  margin: 0 0 -10px;
+  padding: 6px 13px;
+  border-radius: 99px;
+  background: var(--plate);
+  color: var(--plate-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-shadow: none;
+}
+.pp-isearch .pp-g {
+  font-size: 13px;
+}
+[data-device="slab"] .pp-lock-clock {
+  font-size: 98px;
+}
+/* 앱 안: 동그란 유리 단추와 얇은 줄 */
+[data-device="slab"] .pp-bar {
+  min-height: 56px;
+  padding: 0 16px;
+}
+.pp-root [data-device="slab"] .pp-back {
+  width: 42px;
+  height: 42px;
+  margin: 0;
+}
+[data-device="slab"] .pp-tools {
+  justify-self: end;
+  align-items: center;
+  height: 42px;
+  padding: 0 13px;
+  gap: 15px;
+}
+[data-device="slab"] :is(.pp-back, .pp-tools) {
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--card));
+  box-shadow: 0 0 0 0.5px var(--line), 0 3px 12px rgb(20 24 40 / 0.09);
+}
+[data-maker="iphone"] .pp-row {
+  position: relative;
+}
+[data-maker="iphone"] .pp-row + .pp-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--indent, 2px);
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+[data-maker="iphone"] .pp-chats {
+  --indent: 63px;
+}
+[data-maker="iphone"] .pp-settings .pp-row-end small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+[data-maker="iphone"] .pp-settings .pp-row-end .pp-g {
+  opacity: 0.6;
+}
+
+/* ---------- 갤럭시 ---------- */
+.pp-phone[data-maker="galaxy"] {
+  --pp-sans: "One UI Sans", "SamsungOneUI", Roboto, "Noto Sans KR", "Avenir Next", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --accent: #3b7cf0;
+  --bar-h: 38px;
+  --icon-r: 40%;
+  --icon: 58px;
+  --edge: 5px;
+  --me: #ffe45e;
+  font-family: var(--pp-sans);
+}
+.pp-phone[data-maker="galaxy"][data-dark] {
+  --accent: #7fa9ff;
+}
+.pp-phone[data-device="galaxy"] {
+  --rad: 17px;
+  --w: 376px;
+}
+.pp-phone[data-device="grid"] {
+  --rad: 38px;
+  padding-bottom: 13px;
+}
+[data-device="grid"] .pp-screen {
+  border-radius: 30px 30px 26px 26px;
+}
+.pp-phone[data-device="flip"] {
+  --rad: 44px;
+  --w: 352px;
+  --hgt: 806px;
+}
+[data-maker="galaxy"] .pp-cam {
+  top: 15px;
+}
+[data-maker="galaxy"] .pp-icon {
+  box-shadow: none;
+}
+.pp-sleft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pp-sleft .pp-g {
+  font-size: 12px;
+}
+.pp-sleft i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* 배터리는 세워져 있고, 숫자가 옆에 있다 */
+[data-maker="galaxy"] .pp-sright {
+  gap: 4px;
+}
+[data-maker="galaxy"] .pp-pct {
+  order: 8;
+  margin-left: 2px;
+  font-size: 12.5px;
+}
+[data-maker="galaxy"] .pp-batt {
+  order: 9;
+  display: flex;
+  align-items: flex-end;
+  width: 8.5px;
+  height: 14px;
+  padding: 0;
+  overflow: visible;
+  border: 1.3px solid currentColor;
+  border-radius: 2.5px;
+}
+[data-maker="galaxy"] .pp-batt::after {
+  right: auto;
+  left: 1.2px;
+  top: -3px;
+  width: 3.5px;
+  height: 1.6px;
+  border-radius: 1px 1px 0 0;
+  opacity: 1;
+}
+[data-maker="galaxy"] .pp-batt i {
+  width: 100%;
+  height: var(--level);
+  border-radius: 0.5px;
+}
+
+/* 잠금 화면: 알림이 시계 바로 아래 한 판에 모이고, 아래쪽에 지문 */
+[data-maker="galaxy"] .pp-lock-face {
+  padding: 26px 16px 20px;
+}
+[data-maker="galaxy"] .pp-lock-clock {
+  font-size: 76px;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+}
+[data-maker="galaxy"] .pp-stack {
+  align-self: flex-start;
+  display: grid;
+  margin: 12px 0 8px 14px;
+  font-size: 108px;
+  font-weight: 600;
+  line-height: 0.9;
+  letter-spacing: -0.05em;
+}
+[data-device="galaxy"] .pp-lock-date {
+  align-self: flex-start;
+  margin-left: 18px;
+  font-size: 16px;
+}
+[data-maker="galaxy"] .pp-lock-notes {
+  gap: 0;
+  margin: 26px 0 auto;
+  padding: 4px 0;
+  overflow: hidden;
+  border-radius: 26px;
+}
+[data-maker="galaxy"] .pp-lock-notes:not(:empty) {
+  background: var(--plate);
+}
+[data-maker="galaxy"] .pp-lock-notes .pp-notif {
+  border-radius: 0;
+  background: none;
+}
+.pp-phone[data-maker="galaxy"] .pp-lock-notes .pp-notif {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-maker="galaxy"] .pp-lock-foot {
+  align-items: flex-end;
+  padding: 0 8px;
+}
+[data-maker="galaxy"] .pp-lock-foot i {
+  width: 40px;
+  height: 40px;
+  background: none;
+  color: inherit;
+  font-size: 25px;
+}
+[data-maker="galaxy"] .pp-lock-tip {
+  flex-direction: column;
+  gap: 9px;
+}
+[data-maker="galaxy"] .pp-lock-tip .pp-g {
+  font-size: 42px;
+}
+.pp-root [data-maker="galaxy"] .pp-pins button {
+  background: none;
+  font-size: 35px;
+  font-weight: 300;
+}
+.pp-root [data-maker="galaxy"] .pp-pins .pp-del {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* 홈 화면: 위에 넓은 시계와 검색줄, 앱은 아래쪽에 모인다 */
+[data-maker="galaxy"] .pp-home {
+  gap: 16px;
+  padding: 16px 18px 0;
+}
+[data-maker="galaxy"] .pp-decked {
+  padding-top: 0;
+}
+[data-maker="galaxy"] .pp-deck {
+  margin: 0 -18px;
+  padding: 16px 18px 0;
+}
+.pp-root .pp-gcard {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 17px 22px;
+  border-radius: 28px;
+  background: var(--plate);
+  color: var(--plate-fg);
+  text-align: left;
+  text-shadow: none;
+}
+.pp-gcard > span > * {
+  display: block;
+}
+.pp-gcard [data-clock] {
+  font-size: 46px;
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pp-gcard small {
+  font-size: 13px;
+  opacity: 0.75;
+}
+.pp-gcard > span + span {
+  min-width: 0;
+  max-width: 46%;
+  text-align: right;
+}
+.pp-gcard b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.pp-gsearch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 18px;
+  border-radius: 99px;
+  background: #ffffff;
+  color: #62666f;
+  font-size: 14.5px;
+  text-shadow: none;
+}
+.pp-phone[data-dark] .pp-gsearch {
+  background: #2a2c32;
+  color: #b8bcc5;
+}
+.pp-gsearch span:nth-child(2) {
+  flex: 1;
+}
+.pp-gsearch .pp-g {
+  font-size: 18px;
+}
+[data-maker="galaxy"] .pp-gsearch + .pp-apps,
+[data-maker="galaxy"] .pp-deck > .pp-apps:first-child {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.pp-gpages {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 10px;
+}
+.pp-gpages i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+}
+.pp-gpages i:nth-child(2) {
+  width: 8px;
+  height: 8px;
+  opacity: 1;
+}
+[data-maker="galaxy"] .pp-dock,
+.pp-phone[data-maker="galaxy"][data-picture] .pp-dock {
+  margin: 0 -6px;
+  padding: 0 0 8px;
+}
+
+/* 앱 안: 가운데 큰 제목이 위쪽을 넓게 차지하고, 아래 칸에 손이 닿게 모여 있다 */
+[data-maker="galaxy"] .pp-big {
+  padding: 46px 6px 42px;
+  font-size: 34px;
+  font-weight: 500;
+  text-align: center;
+}
+[data-maker="galaxy"] .pp-big small {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  font-weight: 400;
+}
+[data-maker="galaxy"] .pp-tools {
+  gap: 20px;
+}
+[data-maker="galaxy"] .pp-settings .pp-chip {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 19px;
+}
+[data-maker="galaxy"] .pp-gval {
+  color: var(--accent);
+}
+[data-maker="galaxy"] .pp-switch {
+  width: 46px;
+  height: 27px;
+  background: radial-gradient(circle at 13.5px 50%, #fff 0 10px, transparent 10.5px), #b9bdc6;
+}
+[data-maker="galaxy"] .pp-switch.on {
+  background: radial-gradient(circle at 32.5px 50%, #fff 0 10px, transparent 10.5px), #3b7cf0;
+}
+
+/* 메신저: 하늘색 배경에 흰 말풍선 */
+[data-maker="galaxy"] :is(.pp-thread, .pp-screen:has(.pp-thread)) {
+  --bg: #bdd0de;
+  --sub: #55636f;
+  --line: #a5bac9;
+}
+[data-maker="galaxy"][data-dark] :is(.pp-thread, .pp-screen:has(.pp-thread)) {
+  --bg: #1a2129;
+  --sub: #93a0ad;
+  --line: #2f3945;
+}
+[data-maker="galaxy"] .pp-thread .pp-bubble {
+  border-radius: 12px;
+}
+[data-maker="galaxy"] .pp-thread .pp-daypill {
+  background: rgb(40 60 78 / 0.14);
+  color: inherit !important;
+}
+[data-maker="galaxy"][data-dark] .pp-thread .pp-daypill {
+  background: rgb(255 255 255 / 0.1);
+}
+[data-maker="galaxy"] :is(.pp-thread .pp-compose, .pp-thread + .pp-nav3) {
+  background: var(--card);
+}
+.pp-root [data-maker="galaxy"] .pp-thread .pp-compose .pp-c-box {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+}
+
+/* ---------- 홈버튼 아이폰 ---------- */
 .pp-phone[data-device="home"] {
   --rad: 50px;
   --w: 366px;
@@ -2322,7 +2788,7 @@
 [data-device="home"] .pp-batt {
   margin-left: auto;
 }
-[data-device="home"] .pp-home {
+[data-device="home"] .pp-deck {
   padding-top: 18px;
 }
 [data-device="home"] .pp-dock {
@@ -2342,7 +2808,18 @@
   inset: 70px 14px 88px;
   border-radius: 3px;
 }
-[data-device="home"] .pp-back {
+.pp-root [data-device="home"] .pp-back {
+  display: flex;
+  align-items: center;
+  width: auto;
+  color: var(--accent);
+}
+[data-device="home"] .pp-back::after {
+  content: "뒤로";
+  margin-left: -3px;
+  font-size: 16px;
+}
+[data-device="home"] .pp-tools {
   color: var(--accent);
 }
 
@@ -2442,6 +2919,10 @@
   font-size: 18px;
 }
 [data-device="qwerty"] .pp-scroll {
+  padding-inline: 14px;
+}
+[data-device="qwerty"] .pp-subs {
+  margin-inline: -14px;
   padding-inline: 14px;
 }
 [data-device="qwerty"] .pp-album .pp-scroll,
@@ -3483,22 +3964,22 @@
   color: var(--accent);
   font-weight: 600;
 }
-.pp-dots {
+.pp-bubble.pp-dots {
   display: flex;
   gap: 5px;
   padding-block: 15px !important;
 }
-.pp-dots i {
+.pp-bubble.pp-dots i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--sub);
   animation: pp-dots 1.2s infinite;
 }
-.pp-dots i:nth-child(2) {
+.pp-bubble.pp-dots i:nth-child(2) {
   animation-delay: 0.2s;
 }
-.pp-dots i:nth-child(3) {
+.pp-bubble.pp-dots i:nth-child(3) {
   animation-delay: 0.4s;
 }
 @keyframes pp-dots {
@@ -3899,23 +4380,32 @@
   .pp-phone:not(.pp-folded) .pp-screen {
     border-radius: 0;
   }
-  .pp-phone:not(.pp-folded):is([data-os="new"], [data-os="one"]) .pp-screen {
-    border-radius: 26px 26px 0 0;
-  }
   .pp-phone:not(.pp-folded):is([data-os="new"], [data-os="one"]) {
-    padding: 0;
-    background: none;
+    --edge: 4px;
+    --rad: 30px;
+    padding: var(--edge);
+    border-width: 2px;
+  }
+  .pp-phone:not(.pp-folded):is([data-os="new"], [data-os="one"]) .pp-screen {
+    border-radius: calc(var(--rad) - 5px);
+  }
+  .pp-phone[data-device="slab"]:not(.pp-folded) {
+    --rad: 48px;
+  }
+  .pp-phone[data-device="galaxy"]:not(.pp-folded) {
+    --rad: 12px;
+  }
+  .pp-phone[data-device="flip"]:not(.pp-folded) {
+    --rad: 40px;
   }
   .pp-phone:not(.pp-folded) > .pp-strap {
     display: none;
   }
-  [data-os="one"] .pp-cam,
-  [data-device="flip"]:not(.pp-folded) .pp-cam {
-    top: 13px;
+  .pp-phone[data-device="budget"]:not(.pp-folded) {
+    padding-bottom: 20px;
   }
-  [data-device="budget"] .pp-cam,
-  [data-device="gaming"] .pp-cam {
-    top: 0;
+  [data-device="budget"] .pp-cam {
+    top: 4px;
   }
   .pp-phone[data-device="letters"]:not(.pp-folded) {
     --edge: 8px;
