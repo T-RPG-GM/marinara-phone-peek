@@ -1,4 +1,5 @@
 .pp-launcher,
+.pp-notice,
 .pp-root {
   --pp-sans: -apple-system, "SF Pro Text", "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Segoe UI Variable Text", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --ui-bg: #17181c;
@@ -15,7 +16,7 @@
   --ui-drop: rgb(0 0 0 / 0.4);
   --ui-clear: rgb(255 255 255 / 0.22);
 }
-:is(.pp-launcher, .pp-root)[data-look="light"] {
+:is(.pp-launcher, .pp-notice, .pp-root)[data-look="light"] {
   --ui-bg: #ffffff;
   --ui-fg: #1a1b1f;
   --ui-soft: #43474f;
@@ -45,6 +46,66 @@
   letter-spacing: 1px;
   cursor: pointer;
 }
+.pp-launcher[data-job="making"]::before,
+.pp-launcher[data-job="ready"]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 0 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pp-launcher[data-job="making"]::before {
+  animation: pp-breathe 1.2s ease-in-out infinite alternate;
+}
+.pp-launcher[data-job="ready"] {
+  background: #ffd9d6;
+  color: #8c1f1a;
+}
+@keyframes pp-breathe {
+  to {
+    opacity: 0.2;
+  }
+}
+.pp-notice {
+  position: fixed;
+  z-index: 2147482601;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: 50%;
+  width: min(360px, calc(100% - 24px));
+  transform: translateX(-50%);
+  font: 400 15px/1.45 var(--pp-sans);
+}
+.pp-notice button {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  margin: 0;
+  padding: 13px 18px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ui-card);
+  color: var(--ui-fg);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: pp-come 0.35s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+.pp-notice b {
+  font-weight: 600;
+}
+.pp-notice small {
+  color: var(--ui-sub);
+  font-size: 13px;
+}
+@keyframes pp-come {
+  from {
+    transform: translateY(-130%);
+  }
+}
+.pp-notice[hidden],
 .pp-launcher[hidden],
 .pp-root[hidden],
 .pp-root [hidden] {
@@ -352,6 +413,44 @@
   flex-direction: column;
   align-items: center;
   gap: 32px;
+}
+.pp-wait-away {
+  display: grid;
+  gap: 12px;
+  width: min(320px, calc(100vw - 48px));
+  text-align: center;
+  word-break: keep-all;
+}
+.pp-jobs,
+.pp-job > span {
+  display: grid;
+}
+.pp-jobs {
+  gap: 8px;
+}
+.pp-jobs:empty {
+  display: none;
+}
+.pp-job {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 16px;
+  background: var(--ui-card);
+}
+.pp-job b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pp-job small {
+  color: var(--ui-sub);
+  font-size: 13px;
+}
+.pp-root .pp-go:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .pp-wait-text {
   display: grid;
@@ -3766,6 +3865,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .pp-launcher::before,
+  .pp-notice *,
   .pp-root *,
   .pp-root *::before,
   .pp-root *::after {

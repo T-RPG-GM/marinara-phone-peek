@@ -242,7 +242,7 @@ async function readRoom(chatId, convos) {
   const npcs = [...new Set(heard.map((n) => str(n, 40)).filter((n) => n && !taken.has(n)))].slice(0, 12)
     .map((name) => ({ key: `*${name}`, name, card: null, avatar: picture(list(state?.presentCharacters, 30).find((c) => c?.name === name)?.avatarPath) }));
   const meta = obj(cardOf({ data: chat.metadata }));
-  return { chatId, connectionId: chat.connectionId || "", personaId: chat.personaId || "", as: chat.personaCharacterId || "", talk: chat.mode === "conversation", linkedTo: chat.connectedChatId || meta.dmOriginChatId || "", convos: found, characterIds: idList(chat.characterIds), books: idList(meta.activeLorebookIds), people, me, npcs, state, store };
+  return { chatId, name: str(chat.name, 60), connectionId: chat.connectionId || "", personaId: chat.personaId || "", as: chat.personaCharacterId || "", talk: chat.mode === "conversation", linkedTo: chat.connectedChatId || meta.dmOriginChatId || "", convos: found, characterIds: idList(chat.characterIds), books: idList(meta.activeLorebookIds), people, me, npcs, state, store };
 }
 
 const cleanMessage = (text) =>
@@ -905,7 +905,8 @@ async function ask(connectionId, user, { system = SYSTEM, max = MAX_OUTPUT, side
     return String(res?.content ?? "");
   } catch (e) {
     if (run.late) throw new Error("답이 너무 오래 걸려서 멈췄어요. 시작 화면에서 더 빠른 연결을 골라 보세요");
-    throw run.stopped ? Object.assign(new Error("멈췄어요"), { quiet: true }) : e;
+    if (run.stopped) throw Object.assign(new Error("멈췄어요"), { quiet: true });
+    throw e instanceof TypeError ? new Error("마리나라와 연결이 끊겼어요. 다른 앱으로 나가 있으면 끊길 수 있어요") : e;
   } finally {
     marinara.clearTimeout(timer);
     runs.delete(run);
@@ -1009,15 +1010,13 @@ async function drawPicture(here, mine, item, signal) {
 
 let painting = null; // 지금 그리는 일 { item, left, stop(), stopped }
 /** 하나씩 차례로 그린다. 휴대폰을 내려놓아도 끝까지 그려서 저장한다. */
-async function paint(items) {
+async function paint(items, mine = peek, here = room) {
   if (painting || !items.length) return;
-  const mine = peek;
-  const here = room;
   const controller = new AbortController();
-  const job = { item: null, left: items.length, stopped: false, stop: () => { job.stopped = true; controller.abort(); } };
+  const job = { mine, item: null, left: items.length, stopped: false, stop: () => { job.stopped = true; controller.abort(); } };
   painting = job;
   mine.paintError = "";
-  if (ui) ui.restPaint = false;
+  if (ui && peek === mine) ui.restPaint = false;
   try {
     for (const item of items) {
       if (job.stopped) break;
@@ -1035,7 +1034,7 @@ async function paint(items) {
     }
   } finally {
     painting = null;
-    if (ui && job.left > 0) ui.restPaint = true;
+    if (ui && peek === mine && job.left > 0) ui.restPaint = true;
     showPaint(mine);
   }
 }
@@ -1060,11 +1059,12 @@ const stage = h("div", { class: "pp-stage" });
 const topTitle = h("span", { class: "pp-top-title" });
 const topActions = h("div", { class: "pp-top-actions" });
 const root = h("div", { class: "pp-root", role: "dialog", "aria-label": "캐릭터 휴대폰 훔쳐보기", hidden: true }, h("header", { class: "pp-top" }, topTitle, topActions), stage);
-document.body.append(launcher, root);
+const notice = h("div", { class: "pp-notice", role: "status", hidden: true });
+document.body.append(launcher, root, notice);
 
 /** 창을 화이트 모드나 다크 모드로 바꾼다. 휴대폰 속 화면은 주인이 정한 대로 둔다. */
 function setLook(light) {
-  for (const el of [launcher, root]) el.toggleAttribute("data-look", light) && el.setAttribute("data-look", "light");
+  for (const el of [launcher, root, notice]) el.toggleAttribute("data-look", light) && el.setAttribute("data-look", "light");
 }
 const isLight = () => root.hasAttribute("data-look");
 try {
@@ -1092,10 +1092,14 @@ let peek = null; // 지금 들고 있는 휴대폰
 let ui = null; // { folded, unlocked, nav, screen, minutes }
 let tickTimer = 0;
 let incomingTimer = 0;
+let noticeTimer = 0;
+// 휴대폰은 창을 닫아도 뒤에서 계속 만든다.
+let making = null; // 지금 만드는 휴대폰 { name, chatId, roomName, model, writer, began, box, stopped, stop() }
+let ready = null; // 다 만들었지만 아직 안 본 휴대폰 { name, chatId, roomName, peek }
+let failed = null; // 창을 닫은 사이에 못 만든 이유 { chatId, text }
 
 const topButton = (label, onclick, extra = "") => h("button", { type: "button", class: `pp-top-btn ${extra}`.trim(), onclick }, label);
 function close() {
-  running?.stop();
   stopClock();
   peek = null;
   ui = null;
@@ -1110,6 +1114,7 @@ function stopClock() {
 async function open() {
   const chatId = activeChatId();
   if (!chatId) return;
+  hideNotice();
   root.hidden = false;
   topTitle.textContent = "휴대폰 훔쳐보기";
   topActions.replaceChildren(topButton("닫기", close));
@@ -1120,10 +1125,52 @@ async function open() {
     room = next;
     links = all.filter((c) => c?.id);
     if (![...room.people, ...room.npcs].some((p) => p.key === pick.key)) pick = { key: room.people[0]?.key ?? "*", other: "", model: "" };
-    showStart();
+    showHere();
   } catch (e) {
     stage.replaceChildren(h("p", { class: "pp-note" }, `방을 읽지 못했어요. ${e.message}`));
   }
+}
+
+/** 이 방에서 만들던 휴대폰이 있으면 그것부터 보여 준다. */
+function showHere() {
+  const mine = (x) => x?.chatId === room.chatId;
+  if (mine(ready)) return holdPhone(ready.peek);
+  if (mine(making)) return showWait();
+  const text = mine(failed) ? failed.text : "";
+  if (text) failed = null;
+  showStart(text);
+}
+const thingOf = (p) => `${p.name}의 ${p.data.device.model === "letters" ? "편지함" : "휴대폰"}`;
+const jobBox = h("div", { class: "pp-jobs" });
+/** 만드는 중이거나 다 된 휴대폰을 화면 가장자리 단추와 시작 화면에 알린다. */
+function showJob() {
+  const state = ready?.chatId === watched ? "ready" : making?.chatId === watched ? "making" : "";
+  launcher.dataset.job = state;
+  launcher.textContent = { ready: "다 됐어요", making: "만드는 중" }[state] ?? "휴대폰";
+  launcher.title = state === "ready" ? `${thingOf(ready.peek)} 열기` : state ? `${making.name}의 휴대폰을 만드는 중` : "휴대폰 훔쳐보기";
+  jobBox.replaceChildren(...[ready, making].filter(Boolean).map((job) =>
+    h("div", { class: "pp-job" },
+      h("span", {}, h("b", {}, job === ready ? `${josa(thingOf(job.peek), "이", "가")} 다 됐어요` : `${job.name}의 휴대폰을 만드는 중이에요`), job.chatId !== room?.chatId && h("small", {}, `'${job.roomName}' 방에서 볼 수 있어요`)),
+      job.chatId === room?.chatId && h("button", { type: "button", class: "pp-top-btn", onclick: showHere }, job === ready ? "열기" : "보기"))));
+  const go = stage.querySelector(".pp-start .pp-go");
+  if (go) Object.assign(go, { disabled: Boolean(making), textContent: making ? "다른 휴대폰을 만드는 중이에요" : "몰래 집어 들기" });
+}
+/** 화면 위에서 내려오는 알림. 누르면 그 방의 휴대폰으로 간다. */
+function notify(chatId, title, text) {
+  marinara.clearTimeout(noticeTimer);
+  const here = activeChatId() === chatId;
+  notice.replaceChildren(h("button", { type: "button", onclick: () => {
+    hideNotice();
+    if (activeChatId() !== chatId) return;
+    if (root.hidden) void open();
+    else if (room?.chatId === chatId) showHere();
+  } }, h("b", {}, title), h("small", {}, here ? "눌러서 보기" : text)));
+  notice.hidden = false;
+  noticeTimer = marinara.setTimeout(hideNotice, 10_000);
+}
+function hideNotice() {
+  marinara.clearTimeout(noticeTimer);
+  notice.hidden = true;
 }
 
 const face = (p, cls = "pp-face") =>
@@ -1160,7 +1207,7 @@ function showStart(message = "") {
           h("button", { type: "button", class: "pp-old-open", onclick: () => holdPhone(p) },
             h("span", { class: "pp-old-thumb", vars: p.data.device.wallpaper.img ? { "background-image": photoUrl(p.data.device.wallpaper.img, true) } : { "background-color": pastel(p.data.device.wallpaper.tone[0], ["gaming", "qwerty"].includes(p.data.device.model)) } }),
             h("span", {}, h("b", {}, `${p.data.status.date || ""} ${p.data.status.time}`.trim()), h("small", {}, `${deviceLabel(p.data.device.model)} · ${new Date(p.at).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}에 봄`))),
-          h("button", { type: "button", class: "pp-top-btn", onclick: async () => { await forgetPeek(p.id).catch(() => {}); drawHistory(); } }, "지우기"))),
+          h("button", { type: "button", class: "pp-top-btn", onclick: async () => { await forgetPeek(p.id).catch(() => {}); if (ready?.peek.id === p.id) ready = null; drawHistory(); showJob(); } }, "지우기"))),
     );
   };
   const known = () => personPeeks(room.chatId, key())[0];
@@ -1216,7 +1263,7 @@ function showStart(message = "") {
   stage.replaceChildren(
     h("div", { class: "pp-start" },
       h("h2", {}, "누구 휴대폰을 볼까요?"),
-      people, other, link,
+      jobBox, people, other, link,
       h("h3", {}, "기종"), models,
       writerBox(),
       h("label", { class: "pp-check" }, h("input", { type: "checkbox", checked: settings.paint, onchange: (e) => { settings.paint = e.target.checked; saveSettings(); } }), h("span", {}, "관계에 맞는 배경화면을 그림으로 뽑기", h("small", {}, "이 방의 삽화 연결로 새 그림을 한 장 그려요. 어울리는 삽화가 이미 있으면 그걸 써요."))),
@@ -1226,6 +1273,7 @@ function showStart(message = "") {
       h("p", { class: "pp-note" }, "새로 볼 때마다 AI를 한 번 불러요. 전에 본 휴대폰은 다시 봐도 무료예요."),
       history),
   );
+  showJob();
 }
 
 function showSettings() {
@@ -1242,7 +1290,38 @@ function showSettings() {
     h("label", { class: "pp-field" }, "휴대폰 속 언어", choose("language", [["auto", "캐릭터가 쓰는 언어 + 한국어 번역"], ["ko", "모두 한국어"]]))));
 }
 
+const WAIT_LINES = ["숨을 죽이고 집어 드는 중…", "발소리가 나지 않는지 듣는 중…", "화면이 켜지길 기다리는 중…", "밝기를 줄이는 중…", "조금만 더…"];
+/** 만드는 중인 휴대폰을 기다리는 화면. 닫았다가 다시 들어와도 이어서 보인다. */
+function showWait() {
+  const job = making;
+  stopClock();
+  peek = null;
+  ui = null;
+  topTitle.textContent = `${job.name}의 휴대폰`;
+  topActions.replaceChildren(topButton("처음으로", () => showStart()), topButton("그만두기", job.stop));
+  const line = h("p", { class: "pp-note", role: "status" });
+  const clock = h("p", { class: "pp-note" });
+  job.box = h("div", { class: "pp-wait" },
+    h("div", { class: `pp-mini pp-mini-big pp-mini-${job.model || "slab"}` }),
+    h("div", { class: "pp-wait-text" }, line, clock),
+    h("div", { class: "pp-wait-away" },
+      h("button", { type: "button", class: "pp-go", onclick: close }, "내려놓고 딴짓하기"),
+      h("p", { class: "pp-note" }, "창을 닫아도 계속 만들고, 다 되면 알려 줘요. 마리나라 화면은 열어 두세요.")));
+  stage.replaceChildren(job.box);
+  const box = job.box;
+  const tick = () => {
+    if (!box.isConnected) return marinara.clearInterval(timer);
+    const seconds = Math.round((Date.now() - job.began) / 1000);
+    const text = WAIT_LINES[Math.min(Math.floor(seconds / 9), WAIT_LINES.length - 1)];
+    if (line.textContent !== text) line.textContent = text;
+    clock.textContent = [job.writer, `${seconds}초`].filter(Boolean).join(" · ");
+  };
+  const timer = marinara.setInterval(tick, 1000);
+  tick();
+}
+
 async function makePhone() {
+  if (making) return;
   const card = room.people.find((p) => p.key === pick.key);
   const name = card?.name ?? (pick.key === "*" ? pick.other.trim() : pick.key.slice(1));
   if (!name) return showStart("누구의 휴대폰인지 이름을 써 주세요.");
@@ -1250,31 +1329,34 @@ async function makePhone() {
   if (!connectionId) return showStart("이 방에 연결이 없어요. 글을 쓸 AI 연결을 골라 주세요.");
   const key = card ? pick.key : `*${name}`;
   const here = room;
-  person = card ?? room.npcs.find((p) => p.key === key) ?? { key, name, card: null, avatar: "" };
+  const who = card ?? room.npcs.find((p) => p.key === key) ?? { key, name, card: null, avatar: "" };
   const cardMark = card ? hash([card.card.description, card.card.personality, card.card.scenario].join("|")) : 0;
   const before = personPeeks(room.chatId, key)[0];
   // 카드 설정이 바뀌었거나 다시 고르라고 하면 기종부터 새로 정한다.
   const keep = before && before.card === cardMark && (!pick.model || pick.model === before.data.device.model) ? before.data.device : null;
   const forced = pick.model === "new" ? "" : pick.model || keep?.model || "";
-  topTitle.textContent = `${name}의 휴대폰`;
-  topActions.replaceChildren(topButton("그만두기", () => running?.stop()));
-  const line = h("p", { class: "pp-note", role: "status" }, "숨을 죽이고 집어 드는 중…");
-  const clock = h("p", { class: "pp-note" });
-  const began = Date.now();
   const writer = links.find((c) => c.id === connectionId);
-  const tick = () => { clock.textContent = [writer && linkName(writer), `${Math.round((Date.now() - began) / 1000)}초`].filter(Boolean).join(" · "); };
-  tick();
-  const clockTimer = marinara.setInterval(tick, 1000);
-  stage.replaceChildren(h("div", { class: "pp-wait" }, h("div", { class: `pp-mini pp-mini-big pp-mini-${forced || "slab"}` }), h("div", { class: "pp-wait-text" }, line, clock)));
-  const steps = ["발소리가 나지 않는지 듣는 중…", "화면이 켜지길 기다리는 중…", "밝기를 줄이는 중…", "조금만 더…"];
-  let step = 0;
-  const stepTimer = marinara.setInterval(() => { line.textContent = steps[Math.min(step++, steps.length - 1)]; }, 9000);
+  const picked = pick.key;
+  const job = { name, chatId: here.chatId, roomName: here.name || "이름 없는 방", model: forced, writer: writer && linkName(writer), began: Date.now(), box: null, stopped: false };
+  const done = () => { if (making === job) making = null; };
+  job.stop = () => {
+    job.stopped = true;
+    running?.stop();
+    done();
+    if (job.box.isConnected) showStart();
+    showJob();
+  };
+  making = job;
+  failed = null;
+  hideNotice();
+  showWait();
+  showJob();
   try {
     // 콘보방에서 열었으면 설정, 기억, 삽화는 이어진 롤플방 것을 쓴다.
-    const picked = chooseStory(here, key, name);
-    const tale = picked && (await readRoom(picked.id, here.convos).catch(() => null));
+    const other = chooseStory(here, key, name);
+    const tale = other && (await readRoom(other.id, here.convos).catch(() => null));
     const base = here.talk && tale ? { ...tale, me: here.personaId ? here.me : tale.me } : here;
-    const chosen = await Promise.all(chooseConvos(here, key, name).map((c) => readConvo(base, c, person)));
+    const chosen = await Promise.all(chooseConvos(here, key, name).map((c) => readConvo(base, c, who)));
     const convos = chosen.filter((c) => c.lines.length).map((c, i) => ({ ...c, id: `c${i + 1}` }));
     const onlyTalk = here.talk && !tale && convos.some((c) => c.chatId === here.chatId);
     const earlier = tale && !here.talk ? await recentLog(tale, 3000).catch(() => "") : "";
@@ -1282,23 +1364,33 @@ async function makePhone() {
     const memory = memoryOf(base, name), scene = sceneOf(base, name);
     const [log, lore, pictures] = await Promise.all([onlyTalk ? "" : recentLog(base, 12_000), loreOf(base, name, card ? 1800 : 5000), picturesOf([base.chatId, here.chatId, ...(tale ? [tale.chatId] : []), ...convos.map((c) => c.chatId)], before?.data.photos, shown)]);
     const device = keep ?? (forced ? { model: forced, note: "keep this model, choose the rest" } : null);
-    const raw = parseLoose(await ask(connectionId, buildPrompt({ room: base, person, log, memory, lore, scene, pictures, convos, earlier, device, setup: keep && before.data.setup, last: before ? lastSeen(before.data) : "", sly: before?.data.sly, language: settings.language })));
+    if (job.stopped) return;
+    const raw = parseLoose(await ask(connectionId, buildPrompt({ room: base, person: who, log, memory, lore, scene, pictures, convos, earlier, device, setup: keep && before.data.setup, last: before ? lastSeen(before.data) : "", sly: before?.data.sly, language: settings.language })));
     const data = cleanPhone(raw, forced, pictures, convos, base.me.name);
     if (keep) data.device = { ...keep, wallpaper: data.device.wallpaper.same ? keep.wallpaper : data.device.wallpaper };
     const next = { id: uid(), chatId: here.chatId, key, name, at: Date.now(), seen: false, card: cardMark, data };
     await keepPeek(next).catch((e) => marinara.log.warn("휴대폰 저장 실패", e));
-    if (root.hidden || room !== here) return;
-    pick.model = "";
-    holdPhone(next);
+    if (job.stopped) return;
+    done();
+    if (pick.key === picked) pick.model = "";
+    if (job.box.isConnected) holdPhone(next);
+    else {
+      ready = { name, chatId: here.chatId, roomName: job.roomName, peek: next };
+      notify(here.chatId, `${josa(thingOf(next), "이", "가")} 다 됐어요`, `'${job.roomName}' 방에서 볼 수 있어요`);
+    }
     const wall = data.device.wallpaper;
-    if (settings.paint && !wall.img && wall.draw && data.device.model !== "letters") void paint([wall]);
+    if (settings.paint && !wall.img && wall.draw && data.device.model !== "letters") void paint([wall], next, here);
   } catch (e) {
-    if (root.hidden || room !== here) return;
-    if (!e.quiet) marinara.log.warn(e);
-    showStart(e.quiet ? "" : `휴대폰을 열지 못했어요. ${e.message}.`);
+    if (job.stopped || e.quiet) return;
+    marinara.log.warn(e);
+    done();
+    const text = `휴대폰을 열지 못했어요. ${e.message}.`;
+    if (job.box.isConnected) return showStart(text);
+    failed = { chatId: here.chatId, text };
+    notify(here.chatId, `${name}의 휴대폰을 열지 못했어요`, `'${job.roomName}' 방에서 이유를 볼 수 있어요`);
   } finally {
-    marinara.clearInterval(stepTimer);
-    marinara.clearInterval(clockTimer);
+    done();
+    showJob();
   }
 }
 
@@ -1316,8 +1408,13 @@ function appsOf(data) {
   return [...Object.keys(has).filter((k) => has[k].length), ...data.extra.map((_, i) => `extra:${i}`), "settings"];
 }
 
-function holdPhone(p) {
+function holdPhone(old) {
   stopClock();
+  const p = [ready?.peek, painting?.mine].find((x) => x?.id === old.id) ?? old;
+  if (ready?.peek === p) {
+    ready = null;
+    hideNotice();
+  }
   peek = p;
   person = [...room.people, ...room.npcs].find((x) => x.key === p.key) ?? { key: p.key, name: p.name, card: null, avatar: "" };
   const d = p.data.device;
@@ -1333,10 +1430,11 @@ function holdPhone(p) {
     ui.minutes = (ui.minutes + 1) % 1440;
     for (const el of stage.querySelectorAll("[data-clock]")) el.textContent = clock();
   }, 60_000);
+  showJob();
 }
 function showTitle() {
-  const { name, data, paintError } = peek;
-  topTitle.textContent = `${name}의 ${data.device.model === "letters" ? "편지함" : "휴대폰"}${painting?.item === data.device.wallpaper ? " · 배경화면 그리는 중" : paintError ? ` · ${paintError}` : ""}`;
+  const { data, paintError } = peek;
+  topTitle.textContent = `${thingOf(peek)}${painting?.item === data.device.wallpaper ? " · 배경화면 그리는 중" : paintError ? ` · ${paintError}` : ""}`;
 }
 const photoUrl = (url, small) => cssUrl(small ? thumb(url) : url);
 /** 잠금 화면과 홈 화면의 배경. 남에게 보이기 싫은 배경이면 잠금 화면에는 단색만 둔다. */
@@ -2223,6 +2321,7 @@ async function watchRoom() {
   if (document.hidden || id === watched) return;
   watched = id;
   launcher.hidden = true;
+  showJob();
   if (!id) return;
   if (!rooms.has(id)) rooms.set(id, api(`/chats/${encodeURIComponent(id)}`).then((c) => c?.mode !== "game", () => { rooms.delete(id); return false; }));
   const show = await rooms.get(id);
@@ -2232,10 +2331,13 @@ void watchRoom();
 marinara.setInterval(() => void watchRoom(), 1500);
 
 marinara.onCleanup(() => {
+  if (making) making.stopped = true;
   for (const run of runs) run.stop();
   painting?.stop();
   stopClock();
+  hideNotice();
   window.removeEventListener("keydown", onKey, true);
   launcher.remove();
   root.remove();
+  notice.remove();
 });
